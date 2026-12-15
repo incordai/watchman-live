@@ -1,0 +1,82 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": ["**", "!**/worker-configuration.d.ts", "!**/*.svg", "!moq"]
+	},
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true
+	},
+	"formatter": {
+		"lineWidth": 120,
+		"indentStyle": "tab",
+		"indentWidth": 4,
+		"lineEnding": "lf"
+	},
+	"linter": {
+		"rules": {
+			"suspicious": {
+				// Type-only cycles are erased at compile time, so only runtime cycles fail.
+				"noImportCycles": {
+					"level": "error",
+					"options": {
+						"ignoreTypes": true
+					}
+				}
+			},
+			"nursery": {
+				// A floating promise must be awaited, voided, or caught, and an async callback can't
+				// stand in for a sync one.
+				"noFloatingPromises": "error",
+				"noMisusedPromises": "error"
+			}
+		}
+	},
+	"overrides": [
+		{
+			// Room logic reads time through @moq/clock, so tests drive it with a Manual clock.
+			"includes": ["app/src/room/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"performance": "Use now() from @moq/clock",
+									"Date": "Use wall() from @moq/clock",
+									"setTimeout": "Use sleep() or timeout() from @moq/clock",
+									"setInterval": "Use interval() from @moq/clock"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	],
+	"css": {
+		"parser": {
+			"cssModules": false,
+			"allowWrongLineComments": false,
+			"tailwindDirectives": true
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "double"
+		}
+	},
+	// Biome 2.6 formats YAML and Markdown by default; keep both off until a deliberate reformat.
+	"yaml": {
+		"formatter": {
+			"enabled": false
+		}
+	},
+	"markdown": {
+		"formatter": {
+			"enabled": false
+		}
+	}
+}

@@ -1,0 +1,116 @@
+@import "@fontsource-variable/montserrat";
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@plugin "@iconify/tailwind4" {
+	scale: 1.25;
+}
+
+@theme {
+	--font-montserrat: "Montserrat Variable", system-ui, sans-serif;
+}
+
+:root {
+	/* Slowly rotated via JavaScript. */
+	--link-hue: 140;
+}
+
+:root {
+	font-family: system-ui, sans-serif;
+	line-height: 1.5;
+	font-weight: 400;
+
+	color-scheme: dark light;
+	color: rgba(255, 255, 255, 0.87);
+	background-color: #000;
+
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+a {
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: hsl(var(--link-hue), 75%, 50%);
+	text-underline-offset: 0.125em;
+	text-decoration-thickness: 0.075em;
+	@apply font-bold;
+}
+
+.text-link-hue {
+	color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.border-link-hue {
+	border-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.decoration-link-hue {
+	text-decoration-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.bg-link-hue {
+	background-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+/*
+a:hover {
+	text-decoration-color: gold;
+}
+*/
+
+body {
+	margin: 0;
+	min-width: 320px;
+	min-height: 100vh;
+}
+
+/* Container for the app */
+#hang {
+	display: flex;
+	flex-direction: column;
+	position: relative;
+}
+
+header {
+	@apply text-white font-montserrat flex justify-between gap-2 text-shadow-lg;
+
+	/* Prevent text selection. */
+	user-select: none;
+
+	a {
+		text-decoration: none;
+	}
+}
+
+nav > * {
+	@apply backdrop-blur-sm rounded bg-transparent;
+}
+
+main {
+	p {
+		@apply m-4;
+	}
+}
+
+/* Use accent-color to override Windows' brown default */
+input[type="range"] {
+	accent-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+/* Locator throb animation */
+@keyframes throb {
+	0%,
+	100% {
+		transform: scale(1);
+	}
+	50% {
+		transform: scale(1.1);
+	}
+}
+
+.animate-throb {
+	animation: throb 2s ease-in-out infinite;
+}

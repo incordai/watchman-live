@@ -1,0 +1,39 @@
+{
+	"name": "hang-workspace",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"app",
+		"api",
+		"moq/js/auth",
+		"moq/js/browser",
+		"moq/js/clock",
+		"moq/js/common",
+		"moq/js/hang",
+		"moq/js/json",
+		"moq/js/msf",
+		"moq/js/net",
+		"moq/js/publish",
+		"moq/js/qmux",
+		"moq/js/room",
+		"moq/js/signals",
+		"moq/js/ui",
+		"moq/js/video",
+		"moq/js/watch",
+		"moq/js/libav"
+	],
+	"scripts": {
+		"build": "bun run --cwd app build",
+		"dev": "just dev",
+		"check": "bun scripts/check-export-docs.ts && bun run --cwd api check && bun run --cwd app check",
+		"deploy": "just deploy"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.10",
+		"concurrently": "^10.1.0",
+		"fallow": "3.53.0",
+		"typescript": "7.0.2",
+		"wrangler": "^4.171.0"
+	},
+	"packageManager": "bun@1.4.2"
+}

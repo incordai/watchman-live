@@ -1,0 +1,509 @@
+import * as Test from "bun:test";
+import * as Path from "node:path";
+import * as Process from "node:process";
+import * as Util from "node:util";
+import * as Playwright from "playwright";
+import * as Vite from "vite";
+import { isRenderError } from "./console.ts";
+import type { Progress } from "./media.tsx";
+
+type Kind = "camera" | "microphone";
+const app = Path.resolve(import.meta.dir, "..");
+
+function relayAddress(log: string): string | undefined {
+	return /listening addr=(127\.0\.0\.1:\d+) kind="http"/.exec(Util.stripVTControlCharacters(log))?.[1];
+}
+
+Test.test("relay readiness accepts terminal styling in CI logs", () => {
+	const record = 'INFO moq_relay::web: listening addr=127.0.0.1:60669 kind="http"';
+	Test.expect(relayAddress(record)).toBe("127.0.0.1:60669");
+	const colored = record
+		.replace("addr=", "\u001b[3maddr\u001b[0m\u001b[2m=\u001b[0m")
+		.replace("kind=", "\u001b[3mkind\u001b[0m\u001b[2m=\u001b[0m");
+	Test.expect(relayAddress(colored)).toBe("127.0.0.1:60669");
+	Test.expect(relayAddress('listening addr=127.0.0.1:444 kind="quic"')).toBeUndefined();
+});
+
+// One relay and one Vite server for every browser test.
+let relay: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined;
+let relayOutput: Promise<void> | undefined;
+let relayLog = "";
+let relayUrl = "";
+let server: Vite.ViteDevServer | undefined;
+let base: URL;
+
+Test.beforeAll(async () => {
+	const ready = Promise.withResolvers<string>();
+	relay = Bun.spawn(
+		[
+			"moq-relay",
+			"--listen",
+			"127.0.0.1:0",
+			"--listen-tls-generate",
+			"localhost",
+			"--web-http-listen",
+			"127.0.0.1:0",
+			"--auth-public=",
+			"--drain-timeout",
+			"0s",
+		],
+		{
+			stdin: "ignore",
+			stdout: "ignore",
+			stderr: "pipe",
+			env: { ...Process.env, RUST_LOG: "warn,moq_relay::web=info" },
+		},
+	);
+	const stderr = relay.stderr;
+	relayOutput = (async () => {
+		try {
+			const decoder = new TextDecoder();
+			for await (const chunk of stderr) {
+				relayLog += decoder.decode(chunk, { stream: true });
+				const address = relayAddress(relayLog);
+				if (address) ready.resolve(`ws://${address}`);
+			}
+			ready.reject(new Error(`Relay exited before listening: ${relayLog}`));
+		} catch (error) {
+			ready.reject(error);
+		}
+	})();
+	const deadline = setTimeout(() => ready.reject(new Error(`Relay did not start: ${relayLog}`)), 10_000);
+	try {
+		relayUrl = await ready.promise;
+	} finally {
+		clearTimeout(deadline);
+	}
+	server = await Vite.createServer({
+		root: app,
+		configFile: Path.join(app, "vite.config.ts"),
+		server: { host: "127.0.0.1", port: 0, strictPort: false, open: false },
+	});
+	await server.listen();
+	const local = server.resolvedUrls?.local[0];
+	if (!local) throw new Error("Vite did not report a local URL");
+	base = new URL(local);
+});
+
+Test.afterAll(async () => {
+	relay?.kill();
+	const cleanup = await Promise.allSettled([server?.close(), relay?.exited, relayOutput]);
+	const failures = cleanup.filter((result) => result.status === "rejected").map((result) => result.reason);
+	if (failures.length) throw new AggregateError(failures, "Browser test cleanup failed");
+});
+
+// Fake capture devices stand in for a camera and microphone.
+const FAKE_MEDIA = [
+	"--use-fake-device-for-media-stream",
+	"--use-fake-ui-for-media-stream",
+	"--autoplay-policy=no-user-gesture-required",
+];
+
+function launch(args: string[]): Promise<Playwright.Browser> {
+	return Playwright.chromium.launch({ channel: "chromium", headless: true, args });
+}
+
+Test.test(
+	"input controls recover capture and remote decoded media",
+	async () => {
+		const browser = await launch(FAKE_MEDIA);
+		try {
+			const publisher = await browser.newPage();
+			const viewer = await browser.newPage();
+			const errors: string[] = [];
+			for (const page of [publisher, viewer]) page.on("pageerror", (error) => errors.push(error.message));
+			// Both pages capture or play through this browser and the host's default audio output. Where its clock stands
+			// still, no microphone check can ever pass, so name the host rather than time out on a decode.
+			const clock = await viewer.evaluate(async () => {
+				const context = new AudioContext({ latencyHint: "interactive" });
+				try {
+					// Opening the output device can take a while; only a running context's clock should move.
+					await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+					const start = { audio: context.currentTime, wall: performance.now() };
+					await new Promise((resolve) => setTimeout(resolve, 1000));
+					const rate = ((context.currentTime - start.audio) * 1000) / (performance.now() - start.wall);
+					return { state: context.state, rate };
+				} finally {
+					await context.close();
+				}
+			});
+			if (clock.rate < 0.25)
+				throw new Error(
+					`This host's audio output is stalled: a ${clock.state} AudioContext advanced at ${clock.rate.toFixed(2)}x real time, so no audio can play`,
+				);
+			const url = new URL("test/media.html", base);
+			url.searchParams.set("relay", relayUrl);
+			for (const kind of ["camera", "microphone"] as const) {
+				const missing = await browser.newPage();
+				url.searchParams.set("missing", kind);
+				await missing.goto(url.href);
+				await missing.waitForFunction(() => window.mediaTest);
+				const input = missing.getByRole("switch", { name: `Toggle ${kind}`, exact: true });
+				await input.click();
+				// The capture's NotFoundError must not replace the unavailable state with Retry.
+				await missing.waitForFunction((kind) => {
+					const state = window.mediaTest.state();
+					return state[`${kind}Devices`] === 0 && !!state[`${kind}Error`];
+				}, kind);
+				Test.expect(await input.getAttribute("data-state")).toBe("unavailable");
+				Test.expect(await input.getAttribute("aria-busy")).toBe("false");
+				Test.expect(await missing.getByRole("button", { name: `Retry ${kind}` }).count()).toBe(0);
+				await missing.evaluate(() => window.mediaTest.close());
+				await missing.close();
+			}
+			url.searchParams.delete("missing");
+			await publisher.goto(url.href);
+			url.searchParams.set("viewer", "");
+			await viewer.goto(url.href);
+			await Promise.all([publisher, viewer].map((page) => page.waitForFunction(() => window.mediaTest)));
+			const control = (kind: Kind) => publisher.getByRole("switch", { name: `Toggle ${kind}`, exact: true });
+			const live = async (kind: Kind) => {
+				await publisher.waitForFunction((kind) => !!window.mediaTest.state()[kind], kind);
+				Test.expect(await control(kind).getAttribute("data-state")).toBe("live");
+			};
+			const off = async (kind: Kind) => {
+				await control(kind).click();
+				await publisher.waitForFunction((kind) => !window.mediaTest.state()[kind], kind);
+				Test.expect(await control(kind).getAttribute("aria-checked")).toBe("false");
+			};
+			// Wait until every term of `progress` holds on the viewer, naming on timeout those that never did.
+			const reached = async (progress: Progress) => {
+				try {
+					await viewer.waitForFunction(
+						(progress) => Object.values(window.mediaTest.reached(progress)).every(Boolean),
+						progress,
+						{ timeout: 15_000 },
+					);
+				} catch (error) {
+					if (!(error instanceof Playwright.errors.TimeoutError)) throw error;
+					const [terms, state] = await viewer.evaluate(
+						(progress) => [window.mediaTest.reached(progress), window.mediaTest.state()] as const,
+						progress,
+					);
+					const failed = Object.entries(terms).flatMap(([term, held]) => (held ? [] : [term]));
+					throw new Error(
+						`Viewer never reached ${failed.join(", ")} for ${JSON.stringify(progress)}, with AudioContext ${JSON.stringify(state.audioContext)}: ${JSON.stringify(state)}`,
+						{ cause: error },
+					);
+				}
+			};
+			const decoded = async (kind: Kind) => {
+				// Media encoded before this check may be an earlier capture's, so require newer media.
+				const since = await publisher.evaluate((kind) => window.mediaTest.state().encoded[kind], kind);
+				const before = await viewer.evaluate(() => window.mediaTest.state());
+				if (kind === "camera") {
+					await reached({ kind: "video", since, frames: before.videoFrames ?? 0 });
+					return;
+				}
+				await reached({ kind: "audio", since, bytes: before.audioBytes ?? 0 });
+				// Once the current capture is sounding, any later loud render quantum is its own.
+				await reached({ kind: "sound", loud: await viewer.evaluate(() => window.mediaTest.state().loud) });
+			};
+			for (let cycle = 0; cycle < 3; cycle++) {
+				for (const kind of ["camera", "microphone"] as const) {
+					await control(kind).click();
+					await live(kind);
+				}
+				await decoded("camera");
+				await decoded("microphone");
+				for (const kind of ["camera", "microphone"] as const) await off(kind);
+				await publisher.waitForFunction(() => window.mediaTest.state().liveTracks === 0);
+			}
+			for (const stage of ["support", "flush", "final flush"] as const) {
+				// Hold native codec promises while retaining real encoding, transport, and decoding.
+				console.info(`Recovering from a held native codec ${stage}`);
+				if (stage === "final flush") {
+					await control("camera").click();
+					await live("camera");
+					await decoded("camera");
+					await publisher.evaluate(() => window.mediaTest.codec("flush"));
+					await off("camera");
+				} else {
+					await publisher.evaluate((stage) => window.mediaTest.codec(stage), stage);
+					await control("camera").click();
+					await publisher.waitForFunction(() => window.mediaTest.state().held > 0);
+					await off("camera");
+				}
+				await publisher.waitForFunction(() => window.mediaTest.state().held > 0);
+				await publisher.evaluate(() => window.mediaTest.codec(undefined));
+				await control("camera").click();
+				await live("camera");
+				await decoded("camera");
+				Test.expect(await publisher.evaluate(() => window.mediaTest.state().held)).toBeGreaterThan(0);
+				await publisher.evaluate(() => window.mediaTest.release());
+				await off("camera");
+			}
+			for (const kind of ["camera", "microphone"] as const) {
+				// New intent must win even when the old browser permission request never settles.
+				await publisher.evaluate((kind) => window.mediaTest.mode(kind, "hold"), kind);
+				await control(kind).click();
+				await publisher.waitForFunction(() => window.mediaTest.state().held === 1);
+				Test.expect(await control(kind).getAttribute("data-state")).toBe("pending");
+				await off(kind);
+				await control(kind).click();
+				await live(kind);
+				await decoded(kind);
+				await publisher.evaluate(() => window.mediaTest.release());
+				await publisher.waitForFunction(() => window.mediaTest.state().liveTracks === 1);
+				await off(kind);
+				// A terminal refusal has an explicit retry without a reload or a two-click reset.
+				await publisher.evaluate((kind) => window.mediaTest.mode(kind, "deny"), kind);
+				await control(kind).click();
+				const retry = publisher.getByRole("button", { name: `Retry ${kind}`, exact: true });
+				await retry.waitFor({ state: "visible" });
+				Test.expect(await control(kind).getAttribute("data-state")).toBe("failed");
+				Test.expect(
+					await retry.evaluate(
+						(button) => document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent,
+					),
+				).toContain("Permission was refused.");
+				await retry.click();
+				await live(kind);
+				await decoded(kind);
+				// Switching between browser selection and an explicit device restarts capture too.
+				const previous = await publisher.evaluate((kind) => window.mediaTest.state()[kind], kind);
+				await publisher.evaluate((kind) => window.mediaTest.choose(kind), kind);
+				await publisher.waitForFunction(
+					({ kind, previous }) => {
+						const track = window.mediaTest.state()[kind];
+						return track && track !== previous;
+					},
+					{ kind, previous },
+				);
+				await decoded(kind);
+				if (kind === "microphone") {
+					// Selecting the current device can also cancel a pending request from the menu.
+					const selected = await publisher.evaluate(() => window.mediaTest.state().selectedMicrophone);
+					if (!selected) throw new Error("Missing selected microphone");
+					await off(kind);
+					await publisher.evaluate(() => window.mediaTest.mode("microphone", "hold"));
+					await control(kind).click();
+					await publisher.waitForFunction(() => window.mediaTest.state().held === 1);
+					await publisher.getByLabel("Microphone settings", { exact: true }).click();
+					await publisher.getByRole("button", { name: selected, exact: true }).click();
+					Test.expect(await control(kind).getAttribute("aria-checked")).toBe("false");
+					await publisher.evaluate(() => window.mediaTest.release());
+					await publisher.waitForFunction(() => window.mediaTest.state().liveTracks === 0);
+					await control(kind).click();
+					await live(kind);
+					await decoded(kind);
+				}
+				// Device loss opens a fresh track and the existing remote decoder follows it.
+				const before = await publisher.evaluate((kind) => window.mediaTest.state()[kind], kind);
+				await publisher.evaluate((kind) => window.mediaTest.end(kind), kind);
+				await publisher.waitForFunction(
+					({ kind, before }) => {
+						const track = window.mediaTest.state()[kind];
+						return track && track !== before;
+					},
+					{ kind, before },
+				);
+				await decoded(kind);
+				await off(kind);
+			}
+			for (const kind of ["camera", "microphone"] as const) {
+				await publisher.evaluate((kind) => window.mediaTest.mode(kind, "hold"), kind);
+				await control(kind).click();
+			}
+			await publisher.waitForFunction(() => window.mediaTest.state().held === 2);
+			await publisher.evaluate(() => {
+				window.mediaTest.close();
+				window.mediaTest.release();
+			});
+			await publisher.waitForFunction(() => window.mediaTest.state().liveTracks === 0);
+			const final = await viewer.evaluate(() => window.mediaTest.state());
+			Test.expect(final.videoError).toBeUndefined();
+			Test.expect(final.audioError).toBeUndefined();
+			await viewer.evaluate(() => window.mediaTest.close());
+			Test.expect(errors).toEqual([]);
+		} catch (error) {
+			console.error(relayLog);
+			throw error;
+		} finally {
+			await browser.close();
+		}
+	},
+	90_000,
+);
+
+Test.test(
+	"room tiles draw each peer through WebGL and again after a lost context",
+	async () => {
+		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const errors: string[] = [];
+		const pages: Playwright.Page[] = [];
+		try {
+			// SwiftShader fills the full-page canvas on the CPU every frame, which at the default
+			// 1280x720 starves both pages' encoders and decoders on a small CI runner.
+			const viewport = { width: 320, height: 240 };
+			const alice = await browser.newPage({ viewport });
+			const bob = await browser.newPage({ viewport });
+			pages.push(alice, bob);
+			for (const page of pages) {
+				page.on("pageerror", (error) => errors.push(error.message));
+				page.on("console", (message) => {
+					if (isRenderError(message.text())) errors.push(message.text());
+				});
+			}
+			const url = new URL("test/room.html", base);
+			url.searchParams.set("relay", relayUrl);
+			for (const [page, name] of [
+				[alice, "alice"],
+				[bob, "bob"],
+			] as const) {
+				url.searchParams.set("name", name);
+				await page.goto(url.href);
+			}
+			// Each page shows exactly the other's tile, drawn from a frame its peer encoded after this
+			// check began, so neither a replayed nor an already buffered frame passes.
+			const drawn = async (page: Playwright.Page, peer: Playwright.Page, previous?: number) => {
+				const since = await peer.evaluate(() => window.roomTest.state().encoded);
+				await page.waitForFunction(
+					({ previous, since }) => {
+						const { remotes } = window.roomTest.state();
+						return (
+							remotes.length === 1 && remotes[0].textures !== previous && (remotes[0].drawn ?? -1) > since
+						);
+					},
+					{ previous, since },
+					{ timeout: 10_000 },
+				);
+			};
+			await Promise.all([drawn(alice, bob), drawn(bob, alice)]);
+
+			const before = await alice.evaluate(() => window.roomTest.state().remotes[0].textures);
+			await alice.evaluate(() => window.roomTest.lose());
+			await alice.waitForFunction(() => !window.roomTest.state().context, undefined, { timeout: 5_000 });
+			await alice.evaluate(() => window.roomTest.restore());
+			// Restoration finishes in an async event, so sample bob's encoder only once it has, or a frame
+			// encoded in between could seed the new textures and pass.
+			await alice.waitForFunction(() => window.roomTest.state().context, undefined, { timeout: 5_000 });
+			await drawn(alice, bob, before);
+
+			for (const page of pages) {
+				Test.expect(await page.evaluate(() => window.roomTest.state().errors)).toEqual([]);
+				await page.evaluate(() => window.roomTest.close());
+			}
+			Test.expect(errors).toEqual([]);
+		} catch (error) {
+			// A timed out wait names no failing condition, so report what each page last saw. The error
+			// and logs go first, and each probe gets 2 s, since a page whose main thread is stuck never
+			// answers it (the unanswered evaluate settles when finally closes the browser).
+			console.error(error);
+			console.error("page errors:", JSON.stringify(errors));
+			console.error(relayLog);
+			const states = await Promise.all(
+				pages.map(async (page) => {
+					let timer: ReturnType<typeof setTimeout> | undefined;
+					const silent = new Promise<string>((resolve) => {
+						timer = setTimeout(() => resolve("no answer within 2 s"), 2_000);
+					});
+					try {
+						return await Promise.race([
+							page.evaluate(() => window.roomTest?.state()).catch(String),
+							silent,
+						]);
+					} finally {
+						clearTimeout(timer);
+					}
+				}),
+			);
+			for (const [index, state] of states.entries()) {
+				console.error(`room page ${index} state:`, JSON.stringify(state));
+			}
+			throw error;
+		} finally {
+			await browser.close();
+		}
+	},
+	// Above the waitForFunction timeouts (10 + 5 + 5 + 10 s) plus launch, page loads, and the 2 s
+	// probes, so a timed out wait still prints its diagnostics before bun's limit.
+	60_000,
+);
+
+// The budget includes launching Chromium, which a loaded host can stretch past bun's 5 s default.
+Test.test(
+	"a browser without WebGL2 gets the room page's fallback",
+	async () => {
+		const browser = await launch(["--disable-webgl"]);
+		try {
+			const page = await browser.newPage();
+			const errors: string[] = [];
+			page.on("pageerror", (error) => errors.push(error.message));
+			await page.goto(new URL("@smoke", base).href);
+			Test.expect(await page.evaluate(() => !document.createElement("canvas").getContext("webgl2"))).toBe(true);
+			await page.getByRole("heading", { name: "WebGL2 is required" }).waitFor();
+			Test.expect(errors).toEqual([]);
+		} finally {
+			await browser.close();
+		}
+	},
+	30_000,
+);
+
+// Whether the page's document came from a reload and finished loading; runs inside the page.
+const reloaded = () =>
+	document.readyState === "complete" &&
+	(performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type === "reload";
+
+// Like the fallback test, these budgets include launching Chromium.
+// While a deploy spreads, the single-page fallback answers a bundle the serving version lacks with index.html.
+Test.test(
+	"a page whose entry bundle fails to load reloads once",
+	async () => {
+		const browser = await launch([]);
+		try {
+			const page = await browser.newPage();
+			const documents: string[] = [];
+			page.on("request", (request) => {
+				if (request.isNavigationRequest()) documents.push(request.url());
+			});
+			await page.route("**/src/index.tsx", (route) =>
+				route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" }),
+			);
+			await page.goto(base.href, { waitUntil: "commit" });
+			await page.waitForFunction(reloaded);
+			// The reloaded page failed the same way, and its error handler ran before its load event, without reloading.
+			Test.expect(documents).toEqual([base.href, base.href]);
+			Test.expect(await page.evaluate(() => sessionStorage.getItem("hang-reload"))).toContain(
+				new URL("src/index.tsx", base).href,
+			);
+		} finally {
+			await browser.close();
+		}
+	},
+	30_000,
+);
+
+Test.test(
+	"a lazy chunk failing to load reloads once per entry bundle",
+	async () => {
+		const browser = await launch([]);
+		try {
+			const page = await browser.newPage();
+			// A guard left by another entry bundle, as from the deploy before, must not block this page's reload.
+			await page.addInitScript(() => {
+				if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type !== "reload") {
+					sessionStorage.setItem(
+						"hang-reload",
+						JSON.stringify(["https://hang.live/assets/index-previous.js"]),
+					);
+				}
+			});
+			await page.goto(base.href);
+			// Vite's preload helper dispatches this event when a lazy chunk's import rejects, and throws unless it is prevented.
+			const fail = () =>
+				page.evaluate(() => {
+					const event = new Event("vite:preloadError", { cancelable: true });
+					window.dispatchEvent(event);
+					return event.defaultPrevented;
+				});
+			Test.expect(await fail()).toBe(true);
+			await page.waitForFunction(reloaded);
+			Test.expect(await fail()).toBe(false);
+		} finally {
+			await browser.close();
+		}
+	},
+	30_000,
+);

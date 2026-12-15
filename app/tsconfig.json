@@ -1,0 +1,19 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["esnext", "dom"],
+		"outDir": "./dist",
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"jsx": "preserve",
+		"jsxImportSource": "solid-js",
+		"useDefineForClassFields": true,
+		"exactOptionalPropertyTypes": false,
+		"noPropertyAccessFromIndexSignature": false,
+		"noUncheckedIndexedAccess": false,
+		"erasableSyntaxOnly": true,
+		"resolveJsonModule": true,
+		"types": ["vite/client", "vite-plugin-glsl/ext", "bun"]
+	},
+	"include": ["src", "test/setup.ts", "../moq/js/common/worklet.d.ts"]
+}

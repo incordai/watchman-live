@@ -1,0 +1,29 @@
+#!/usr/bin/env just --justfile
+
+set fallback
+
+default:
+	bun install
+	bun run --cwd ../app deps
+	@just dev auth-key
+	bun concurrently --kill-others --names api,app,types,relay,auth \
+		"just api dev" \
+		"just app dev" \
+		"bun run --cwd ../api watch" \
+		"just dev root" \
+		"just dev auth"
+
+# Run a localhost root relay server with authentication.
+root: auth-key
+	moq-relay root.toml
+
+# Verify local room tokens and allow anonymous development rooms under anon/.
+auth: auth-key
+	moq auth serve --listen 127.0.0.1:4440 --key root.jwk --public-publish anon --public-subscribe anon
+
+# Generate a random secret key for authentication.
+auth-key:
+	@if [ ! -f "root.jwk" ]; then \
+		rm -f *.jwt; \
+		moq auth generate --out "root.jwk"; \
+	fi

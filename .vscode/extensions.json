@@ -1,0 +1,14 @@
+{
+	"recommendations": [
+		// General
+		"jnoortheen.nix-ide",
+		"EditorConfig.EditorConfig",
+
+		"tamasfe.even-better-toml",
+
+		// Javascript
+		"ms-vscode.vscode-json",
+		"biomejs.biome",
+		"bradlc.vscode-tailwindcss"
+	]
+}
