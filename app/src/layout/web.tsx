@@ -1,9 +1,8 @@
 import type { JSX } from "solid-js";
 import Divider from "../components/divider";
-import Tooltip from "../components/tooltip";
 import { Logo } from "./logo";
 
-// The layout outside a room, with the logo and contact links.
+// The layout outside a room, with Watchman / Incord AI branding.
 export default function Web(props: { children: JSX.Element }) {
 	return (
 		<div class="p-4 mx-auto w-full flex flex-col max-w-[1150px]">
@@ -17,35 +16,8 @@ export default function Web(props: { children: JSX.Element }) {
 				{props.children}
 			</main>
 
-			<footer class="flex justify-center items-center gap-4 mt-4 sm:mt-8 leading-none text-xl text-center text-gray-500">
-				<Tooltip content="Join Discord" position="top">
-					<a
-						href="https://discord.gg/SRG9gu6BdE"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-					>
-						<span class="icon-[mdi--discord]" />
-					</a>
-				</Tooltip>
-				<Tooltip content="Source on GitHub" position="top">
-					<a
-						href="https://github.com/moq-dev/hang.live"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-					>
-						<span class="icon-[mdi--github]" />
-					</a>
-				</Tooltip>
-				<Tooltip content="Who uses Email?" position="top">
-					<a
-						href="mailto:hello@hang.live"
-						class="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-					>
-						<span class="icon-[mdi--email]" />
-					</a>
-				</Tooltip>
+			<footer class="flex justify-center items-center mt-4 sm:mt-8 text-xs text-center text-white/45">
+				<span>Incord AI · Watchman Live</span>
 			</footer>
 		</div>
 	);

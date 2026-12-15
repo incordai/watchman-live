@@ -221,7 +221,7 @@ function Preview(props: {
 
 	return (
 		<WebLayout>
-			<div class="font-semibold mb-6 text-center text-gray-400">ready to hang?</div>
+			<div class="font-semibold mb-6 text-center text-gray-400">ready to join?</div>
 
 			<moq-watch-support class="text-2xl" prop:show="warning" />
 			<moq-publish-support class="text-2xl" prop:show="warning" />
@@ -252,7 +252,7 @@ function Preview(props: {
 			<Show when={error()}>
 				{(error) => (
 					<div role="alert" class="-mt-8 mb-12 text-center text-red-400">
-						Couldn't join this hang: {error()}
+						Couldn't join this meeting: {error()}
 					</div>
 				)}
 			</Show>

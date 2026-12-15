@@ -1,6 +1,5 @@
 import type * as Moq from "@moq/net";
-import { useLocation } from "@solidjs/router";
-import { createSignal, type JSX, onCleanup, Show } from "solid-js";
+import { createSignal, type JSX, Show } from "solid-js";
 import Tooltip from "../components/tooltip";
 import { isMobile } from "../util/mobile";
 import { Logo } from "./logo";
@@ -98,70 +97,15 @@ function Header(props: { connection: Moq.Connection }) {
 }
 
 function RoomNav() {
-	const location = useLocation();
-	const mobile = isMobile();
-	const [copied, setCopied] = createSignal<"copied" | "failed" | undefined>(undefined);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	onCleanup(() => clearTimeout(timer));
-
-	const share = async () => {
-		try {
-			await navigator.clipboard.writeText(window.location.href);
-			setCopied("copied");
-		} catch (err) {
-			// Denied permission or an insecure context; say so instead of claiming success.
-			console.error("Failed to copy link", err);
-			setCopied("failed");
-		}
-
-		clearTimeout(timer);
-		timer = setTimeout(() => setCopied(undefined), 3000);
-	};
-
 	return (
-		<>
-			<Tooltip content="Join again from a new tab, as another peer" position="bottom">
-				<a
-					href={location.pathname}
-					target="_blank"
-					rel="noopener"
-					class="flex items-center gap-2 p-2 text-white hover:text-link-hue hover:bg-gray-700 rounded-lg transition-all cursor-pointer text-base"
-				>
-					<span class="icon-[mdi--tab-plus] text-xl" />
-					<span class={mobile() ? "sr-only" : undefined}>Open 2nd tab</span>
-				</a>
-			</Tooltip>
-			<Tooltip content="Leave" position="bottom">
-				<a
-					href="/"
-					class="p-2 text-white hover:text-red-500 hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-				>
-					<span class="icon-[mdi--exit-run]" />
-				</a>
-			</Tooltip>
-			<Tooltip
-				content={
-					copied() === "copied"
-						? "Copied to clipboard"
-						: copied() === "failed"
-							? "Couldn't copy, copy the address bar instead"
-							: "Copy link"
-				}
-				position="bottom"
-				force={copied() !== undefined}
+		<Tooltip content="Leave meeting" position="bottom">
+			<a
+				href="/"
+				class="p-2 text-white hover:text-red-500 hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
+				aria-label="Leave meeting"
 			>
-				<button
-					type="button"
-					onClick={share}
-					aria-label="Copy room link"
-					class="p-2 text-white hover:text-blue-400 hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-					classList={{
-						"animate-pulse": copied() === "copied",
-					}}
-				>
-					<span class="icon-[mdi--share-variant]" />
-				</button>
-			</Tooltip>
-		</>
+				<span class="icon-[mdi--exit-run]" />
+			</a>
+		</Tooltip>
 	);
 }

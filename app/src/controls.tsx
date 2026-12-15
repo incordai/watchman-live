@@ -212,10 +212,7 @@ export function Controls(props: {
 						}}
 					>
 						<RecordAndDecodeButton name={props.name} mode={props.mode ?? "team"} room={props.room} canvas={props.canvas} />
-						<ShareTeamLinkButton name={props.name} mode={props.mode ?? "team"} />
-						<Inspect />
 						<Volume />
-						<StreamButton name={props.name} room={props.room} />
 						<Advanced />
 						<Fullscreen canvas={props.canvas} />
 					</div>
