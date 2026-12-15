@@ -1,11 +1,31 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import glsl from "vite-plugin-glsl";
 import solid from "vite-plugin-solid";
 
-import { libav } from "../moq/js/common/vite-plugin-libav.ts";
 import { worklet } from "../moq/js/common/vite-plugin-worklet.ts";
+
+function libavAssets(): Plugin {
+	return {
+		name: "libav-assets",
+		apply: "build",
+		buildStart() {
+			const dir = path.resolve("../moq/js/libav/dist");
+			if (!existsSync(dir)) return;
+			for (const name of readdirSync(dir)) {
+				if (name.includes(".wasm.")) {
+					this.emitFile({
+						type: "asset",
+						fileName: `assets/${name}`,
+						source: readFileSync(path.join(dir, name)),
+					});
+				}
+			}
+		},
+	};
+}
 
 // https://vite.dev/config/
 export default defineConfig(() => {
@@ -27,7 +47,7 @@ export default defineConfig(() => {
 
 		plugins: [
 			worklet(),
-			libav(),
+			libavAssets(),
 			glsl({
 				minify: process.env.NODE_ENV === "production",
 			}),
