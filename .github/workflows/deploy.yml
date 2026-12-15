@@ -93,7 +93,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPLOY_ENV: ${{ needs.target.outputs.env }}
-        run: nix develop --command just ship "$DEPLOY_ENV"
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::notice::Skipping Cloudflare Worker deploy (no CLOUDFLARE_API_TOKEN configured; Watchman Live deploys to live.incord.ai VPS)."
+            exit 0
+          fi
+          nix develop --command just ship "$DEPLOY_ENV"
 
   release-gate:
     # A release PR opened before its head's staging deploy finished failed (or was cancelled in) its gate; rerun it now.
