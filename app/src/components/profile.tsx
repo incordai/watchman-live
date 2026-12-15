@@ -7,6 +7,7 @@ import { Canvas } from "../room/canvas";
 import type { HangLocalSource, Local } from "../room/local";
 import { Sound } from "../room/sound";
 import { Space } from "../room/space";
+import { solid } from "../util/solid";
 import Settings from "../settings";
 
 /** The local user's profile editor with a live preview tile; pass the page's `sound` when it has one to share. */
@@ -41,6 +42,8 @@ export default function Profile(props: { local: Local; sound?: Sound }): JSX.Ele
 		}
 	};
 
+	const guestName = solid(Settings.account.name);
+
 	return (
 		<div class="flex flex-col items-center mb-4 space-y-4">
 			<div class="flex self-start items-center gap-2 text-xl font-semibold mb-4 underline decoration-blue-500/80 underline-offset-2">
@@ -55,6 +58,17 @@ export default function Profile(props: { local: Local; sound?: Sound }): JSX.Ele
 					<div class="h-64 rounded-3xl flex items-center justify-center">{canvas}</div>
 				</div>
 			</Show>
+
+			{/* Guest display name (auto-filled randomly; editable with zero login required) */}
+			<input
+				type="text"
+				value={guestName() ?? ""}
+				onInput={(e) => Settings.account.name.set(e.currentTarget.value)}
+				placeholder="Your display name"
+				aria-label="Your display name"
+				maxLength={40}
+				class="w-full max-w-xs rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-center text-sm font-medium text-white placeholder:text-white/40 outline-none focus:border-blue-400/70"
+			/>
 
 			{/* Media Controls */}
 			<div class="flex gap-3 justify-center mb-6">

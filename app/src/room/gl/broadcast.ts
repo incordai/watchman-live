@@ -91,12 +91,15 @@ export class BroadcastRenderer {
 		const radius = 12 * scale;
 		this.#u_radius.set(radius);
 
-		// Set size for SDF calculation & aspect-cover UV cropping
+		// Set size for SDF calculation & aspect-cover UV cropping from ACTUAL uploaded GPU texture dimensions
 		this.#u_size.set(bounds.size.x, bounds.size.y);
+		const uploaded = broadcast.video.frameSize;
 		const display = broadcast.source.video.display.peek();
-		this.#u_frameSize.set(display?.width ?? bounds.size.x, display?.height ?? bounds.size.y);
-		const avatarSize = broadcast.video.avatarSize.peek();
-		this.#u_avatarSize.set(avatarSize?.x ?? 1, avatarSize?.y ?? 1);
+		const frameW = uploaded.x > 0 ? uploaded.x : (display?.width ?? bounds.size.x);
+		const frameH = uploaded.y > 0 ? uploaded.y : (display?.height ?? bounds.size.y);
+		this.#u_frameSize.set(frameW, frameH);
+		// Avatars are always rendered into a square `size x size` offscreen canvas before upload.
+		this.#u_avatarSize.set(1, 1);
 
 		this.#deformation.set(broadcast);
 

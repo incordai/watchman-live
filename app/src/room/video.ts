@@ -60,6 +60,9 @@ export class Video {
 	// The size of the avatar in pixels.
 	avatarSize = new Signal<Vector | undefined>(undefined);
 
+	// The actual uploaded GPU texture dimensions of the latest VideoFrame (for exact aspect-cover UV cropping).
+	frameSize = Vector.create(0, 0);
+
 	// The desired size of the video in pixels.
 	targetSize = new Signal<Vector>(Vector.create(128, 128));
 
@@ -144,7 +147,9 @@ export class Video {
 	#runTargetSize(effect: Effect) {
 		const viewport = effect.get(this.broadcast.canvas.viewport);
 		const isScreenShare = /(?:^|\/)screen(?:\.hang)?$/.test(this.broadcast.path);
-		const isMobileViewport = viewport.x > 0 && viewport.y > 0 && Math.min(viewport.x, viewport.y) <= 640;
+		const isProfilePreview = this.broadcast.path === "local";
+		const isMobileViewport =
+			!isProfilePreview && viewport.x > 0 && viewport.y > 0 && Math.min(viewport.x, viewport.y) <= 640;
 
 		if (isMobileViewport && !isScreenShare) {
 			// Mobile Portrait -> 6:9 vertical story-style tile; Mobile Landscape (rotated) -> 1:1 square tile.
@@ -182,7 +187,14 @@ export class Video {
 		}
 
 		const textures = effect.get(this.textures);
-		if (frame && textures) textures.upload(textures.frame, frame);
+		if (frame && textures) {
+			const fw = frame.displayWidth || frame.codedWidth;
+			const fh = frame.displayHeight || frame.codedHeight;
+			if (fw > 0 && fh > 0) {
+				this.frameSize = Vector.create(fw, fh);
+			}
+			textures.upload(textures.frame, frame);
+		}
 	}
 
 	#runRenderSize(effect: Effect) {

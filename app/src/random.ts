@@ -1,8 +1,8 @@
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 
-// One of the app's bundled default avatars.
+// One of Watchman / Incord AI's 51 bundled public avatars (used automatically without login).
 export function randomAvatar(): string {
-	const index = Math.floor(Math.random() * 50) + 1;
+	const index = Math.floor(Math.random() * 51) + 1;
 	return `/avatar/${index}.svg`;
 }
 
