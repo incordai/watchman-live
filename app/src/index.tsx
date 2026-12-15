@@ -1,3 +1,5 @@
+import * as Publish from "@moq/publish";
+import * as Watch from "@moq/watch";
 import { Route, Router, type RouteSectionProps, useCurrentMatches, useLocation } from "@solidjs/router";
 import { onCleanup, Show } from "solid-js";
 import type { JSX } from "solid-js/jsx-runtime";
@@ -72,6 +74,10 @@ function RoomCanvas(props: { children: (canvas: Canvas) => JSX.Element }): JSX.E
 		</>
 	);
 }
+
+// Host MoQ audio worklets & libav WebAssembly polyfill from /assets/ (required for iOS/macOS Safari audio).
+Publish.assets("/assets/");
+Watch.assets("/assets/");
 
 const hang = document.getElementById("hang");
 if (!hang) {

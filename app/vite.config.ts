@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 import glsl from "vite-plugin-glsl";
 import solid from "vite-plugin-solid";
 
+import { libav } from "../moq/js/common/vite-plugin-libav.ts";
 import { worklet } from "../moq/js/common/vite-plugin-worklet.ts";
 
 // https://vite.dev/config/
@@ -26,6 +27,7 @@ export default defineConfig(() => {
 
 		plugins: [
 			worklet(),
+			libav(),
 			glsl({
 				minify: process.env.NODE_ENV === "production",
 			}),
