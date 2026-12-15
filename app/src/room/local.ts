@@ -69,6 +69,7 @@ export class Local {
 			broadcast: this.core.camera.broadcast,
 			frame: this.#frame(this.core.camera.capture),
 			display: this.core.camera.capture.out.display,
+			rotation: this.core.camera.capture.out.rotation,
 			audioRoot: this.core.microphone.root,
 			videoSource: this.webcam.out.source,
 			audioSource: this.microphone.out.source,
@@ -83,6 +84,7 @@ export class Local {
 			broadcast: this.core.screen.broadcast,
 			frame: this.#frame(this.core.screen.capture),
 			display: this.core.screen.capture.out.display,
+			rotation: this.core.screen.capture.out.rotation,
 			audioRoot: this.core.screen.audio.root,
 			videoSource: this.#signals.computed((effect) => effect.get(this.screen.out.source)?.video),
 			audioSource: this.#signals.computed((effect) => effect.get(this.screen.out.source)?.audio),
@@ -168,6 +170,7 @@ interface HangLocalSourceProps {
 	broadcast: Publish.Broadcast;
 	frame: Getter<VideoFrame | undefined>;
 	display: Getter<{ width: number; height: number } | undefined>;
+	rotation: Getter<number>;
 	audioRoot: Getter<AudioNode | undefined>;
 	videoSource: Getter<unknown>;
 	audioSource: Getter<unknown>;
@@ -191,6 +194,7 @@ export class HangLocalSource {
 	readonly video: {
 		frame: Getter<VideoFrame | undefined>;
 		display: Getter<{ width: number; height: number } | undefined>;
+		rotation: Getter<number>;
 		flip: Getter<boolean>;
 		source: Getter<unknown>;
 	};
@@ -211,6 +215,7 @@ export class HangLocalSource {
 		this.video = {
 			frame: props.frame,
 			display: props.display,
+			rotation: props.rotation,
 			flip: new Signal(props.flip),
 			source: props.videoSource,
 		};

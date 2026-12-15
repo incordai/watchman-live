@@ -63,6 +63,10 @@ export class Video {
 	// The actual uploaded GPU texture dimensions of the latest VideoFrame (for exact aspect-cover UV cropping).
 	frameSize = Vector.create(0, 0);
 
+	// Reused 2D canvas used to normalize rotated/non-square mobile VideoFrames into exact upright textures.
+	#uploadCanvas?: HTMLCanvasElement;
+	#uploadCtx?: CanvasRenderingContext2D | null;
+
 	// The desired size of the video in pixels.
 	targetSize = new Signal<Vector>(Vector.create(128, 128));
 
@@ -180,6 +184,7 @@ export class Video {
 
 	#runFrame(effect: Effect) {
 		const frame = effect.get(this.broadcast.source.video.frame);
+		const rawRot = effect.get(this.broadcast.source.video.rotation) ?? 0;
 
 		if (!!frame !== this.frameActive) {
 			this.#frameTransition = timestamp();
@@ -188,10 +193,55 @@ export class Video {
 
 		const textures = effect.get(this.textures);
 		if (frame && textures) {
-			const fw = frame.displayWidth || frame.codedWidth;
-			const fh = frame.displayHeight || frame.codedHeight;
-			if (fw > 0 && fh > 0) {
-				this.frameSize = Vector.create(fw, fh);
+			const rot = ((Math.round(rawRot / 90) * 90) % 360 + 360) % 360;
+			const dispW = frame.displayWidth || frame.codedWidth;
+			const dispH = frame.displayHeight || frame.codedHeight;
+			const viewport = this.broadcast.canvas.viewport.peek();
+			const isMobile = viewport.x > 0 && viewport.y > 0 && Math.min(viewport.x, viewport.y) <= 640;
+			const needsNormalize =
+				rot !== 0 ||
+				isMobile ||
+				dispW !== frame.codedWidth ||
+				dispH !== frame.codedHeight;
+
+			if (needsNormalize && dispW > 0 && dispH > 0) {
+				const swapped = rot === 90 || rot === 270;
+				const uprightW = swapped ? dispH : dispW;
+				const uprightH = swapped ? dispW : dispH;
+				const scale = Math.min(1, 1080 / Math.max(uprightW, uprightH));
+				const targetW = Math.max(2, Math.round(uprightW * scale));
+				const targetH = Math.max(2, Math.round(uprightH * scale));
+
+				if (!this.#uploadCanvas) {
+					this.#uploadCanvas = document.createElement("canvas");
+					this.#uploadCtx = this.#uploadCanvas.getContext("2d");
+				}
+				if (this.#uploadCanvas.width !== targetW || this.#uploadCanvas.height !== targetH) {
+					this.#uploadCanvas.width = targetW;
+					this.#uploadCanvas.height = targetH;
+				}
+				const ctx = this.#uploadCtx;
+				if (ctx) {
+					ctx.save();
+					ctx.setTransform(1, 0, 0, 1, 0, 0);
+					if (rot === 0) {
+						ctx.drawImage(frame, 0, 0, targetW, targetH);
+					} else {
+						const drawW = swapped ? targetH : targetW;
+						const drawH = swapped ? targetW : targetH;
+						ctx.translate(targetW / 2, targetH / 2);
+						ctx.rotate((rot * Math.PI) / 180);
+						ctx.drawImage(frame, -drawW / 2, -drawH / 2, drawW, drawH);
+					}
+					ctx.restore();
+					this.frameSize = Vector.create(targetW, targetH);
+					textures.upload(textures.frame, this.#uploadCanvas);
+					return;
+				}
+			}
+
+			if (dispW > 0 && dispH > 0) {
+				this.frameSize = Vector.create(dispW, dispH);
 			}
 			textures.upload(textures.frame, frame);
 		}

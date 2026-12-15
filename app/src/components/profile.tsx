@@ -13,7 +13,7 @@ import Settings from "../settings";
 /** The local user's profile editor with a live preview tile; pass the page's `sound` when it has one to share. */
 export default function Profile(props: { local: Local; sound?: Sound }): JSX.Element {
 	const canvas = document.createElement("canvas");
-	canvas.classList.add("w-full", "h-full");
+	canvas.classList.add("absolute", "inset-0", "w-full", "h-full", "block");
 
 	const local = new LocalPreview(canvas, props.local.camera, props.sound);
 	onCleanup(() => local.close());
@@ -55,7 +55,7 @@ export default function Profile(props: { local: Local; sound?: Sound }): JSX.Ele
 
 			<Show when={local.canvas.supported} fallback={<p>Camera preview needs WebGL2.</p>}>
 				<div class="relative text-center">
-					<div class="h-64 rounded-3xl flex items-center justify-center">{canvas}</div>
+					<div class="relative w-64 h-64 rounded-3xl overflow-hidden flex items-center justify-center">{canvas}</div>
 				</div>
 			</Show>
 

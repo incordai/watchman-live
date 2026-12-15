@@ -27,6 +27,7 @@ export class WatchBroadcast {
 	readonly #player: Watch.Player;
 	readonly #target = new Signal<Watch.Video.Target | undefined>(undefined);
 	readonly #flip = new Signal(false);
+	readonly #rotation = new Signal(0);
 
 	readonly location: LocationFields;
 	/** Whether the peer publishes where its tile sits; a tile from a tool outside Hang is placed only locally. */
@@ -47,6 +48,7 @@ export class WatchBroadcast {
 		error: Getter<Error | undefined>;
 		stats: Getter<Watch.Video.Stats | undefined>;
 		flip: Signal<boolean>;
+		rotation: Signal<number>;
 	};
 	readonly audio: {
 		root: Getter<AudioNode | undefined>;
@@ -95,6 +97,7 @@ export class WatchBroadcast {
 		this.signals.run((effect) => {
 			const catalog = effect.get(decoder.video.source.out.catalog);
 			this.#flip.set(catalog?.flip ?? false);
+			this.#rotation.set(catalog?.rotation ?? 0);
 		});
 
 		this.video = {
@@ -106,6 +109,7 @@ export class WatchBroadcast {
 			error: decoder.video.out.error,
 			stats: decoder.video.out.stats,
 			flip: this.#flip,
+			rotation: this.#rotation,
 		};
 		this.audio = {
 			root: decoder.audio.out.root,
