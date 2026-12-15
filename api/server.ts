@@ -1,4 +1,4 @@
-import app from "./index";
+import app from "./src/index";
 
 const hostname = process.env.HOST || "127.0.0.1";
 const port = Number(process.env.PORT || "4441");
@@ -21,13 +21,13 @@ const env = {
 		tag: "vps",
 		timestamp: new Date().toISOString(),
 	},
-} as unknown as Env;
+};
 
 const server = Bun.serve({
 	hostname,
 	port,
-	fetch(request) {
-		return app.fetch(request, env);
+	fetch(request: Request) {
+		return app.fetch(request, env as never);
 	},
 });
 
