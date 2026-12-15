@@ -192,9 +192,12 @@ function App(props: {
 	// Clear badge when leaving the room
 	onCleanup(() => badge.close());
 
+	const showLocalUmaOverlay =
+		props.mode === "uma" && new URLSearchParams(window.location.search).get("localuma") === "1";
+
 	return (
 		<AppLayout connection={room.connection}>
-			<Show when={props.mode === "uma"}>
+			<Show when={showLocalUmaOverlay}>
 				<UmaSpatialTile />
 			</Show>
 			<Controls name={props.room} mode={props.mode} room={room} local={props.local} canvas={props.canvas} />

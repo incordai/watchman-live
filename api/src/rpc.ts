@@ -11,12 +11,28 @@ export function router() {
 	return new Hono<{ Bindings: Env }>();
 }
 
-// Allows requests from the app's origin only.
+const ALLOWED_ORIGINS = new Set([
+	"https://live.incord.ai",
+	"https://watchman.incord.ai",
+	"https://incord.ai",
+	"tauri://localhost",
+	"http://tauri.localhost",
+	"https://tauri.localhost",
+]);
+
+function resolveAllowedOrigin(origin: string | undefined, appUrl: string): string | null {
+	if (!origin) return appUrl;
+	if (origin === appUrl || ALLOWED_ORIGINS.has(origin)) return origin;
+	if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return origin;
+	return null;
+}
+
+// Allows requests from Watchman Live web, Watchman Desktop (Tauri), and Watchman Phone.
 export const withCors = createMiddleware<{
 	Bindings: Env;
 }>(async (c, next) => {
 	const corsMiddleware = cors({
-		origin: c.env.APP_URL,
+		origin: (origin) => resolveAllowedOrigin(origin, c.env.APP_URL),
 		allowMethods: ["GET", "POST", "OPTIONS"],
 		// Tabs signed in on a build with accounts still send Authorization; the join route ignores it.
 		allowHeaders: ["Content-Type", "Authorization"],
