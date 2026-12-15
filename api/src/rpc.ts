@@ -35,7 +35,7 @@ export const withCors = createMiddleware<{
 		origin: (origin) => resolveAllowedOrigin(origin, c.env.APP_URL),
 		allowMethods: ["GET", "POST", "OPTIONS"],
 		// Tabs signed in on a build with accounts still send Authorization; the join route ignores it.
-		allowHeaders: ["Content-Type", "Authorization"],
+		allowHeaders: ["Content-Type", "Authorization", "X-Host-Token"],
 	});
 
 	return corsMiddleware(c, next);

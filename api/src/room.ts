@@ -2,6 +2,13 @@ import * as MoqAuth from "@moq/auth";
 import { wall } from "@moq/clock";
 import { z } from "zod";
 import { base64url, isValidRoom, ROOM_NAME_ERROR, secretSchema } from "./client";
+import {
+	applyHostSpeakDecision,
+	buildRoomPolicySnapshot,
+	setGuestSpeakRequest,
+	upsertRoomPolicy,
+	verifyRoomJoinAccess,
+} from "./policy";
 import * as rpc from "./rpc";
 
 // Parses a room name by the same rule the create form applies.
@@ -91,21 +98,111 @@ export class Context {
 	}
 }
 
-// Routes under /room to join a room or connect an external tool such as OBS.
+// Routes under /room to join a room, manage security/moderation policy, or connect an external tool such as OBS.
+const audioModeSchema = z.enum(["open", "mute_on_join", "hard_mute"]);
+
 export const router = rpc
 	.router()
 	.post(
 		"/:room/join",
 		rpc.withParam(z.object({ room: nameSchema })),
 		// Unknown fields, such as the `guest` credential older builds send, are ignored.
-		rpc.withJson(z.object({ secret: secretSchema.optional() })),
+		rpc.withJson(
+			z.object({
+				secret: secretSchema.optional(),
+				password: z.string().max(128).optional(),
+				hostToken: z.string().max(128).optional(),
+			}),
+		),
 		async (c) => {
 			const room = c.req.valid("param").room;
-			const { secret } = c.req.valid("json");
+			const { secret, password, hostToken } = c.req.valid("json");
+			const access = await verifyRoomJoinAccess(room, { password, hostToken });
+			if (!access.ok) {
+				const policy = buildRoomPolicySnapshot(room);
+				return c.json(
+					{
+						error: access.code,
+						passwordProtected: policy.passwordProtected,
+						audioMode: policy.audioMode,
+					},
+					403,
+				);
+			}
 			// Without a secret the identity is fresh, so it widens no one's grant.
 			const path = secret ? await guest(secret, room) : `guest/${crypto.randomUUID()}`;
 			const grant = await new Context(c.env).sign(room, path);
-			return c.json({ ...grant, path });
+			const policy = buildRoomPolicySnapshot(room, {
+				identity: path,
+				hostToken: access.isHost ? hostToken : undefined,
+			});
+			return c.json({ ...grant, path, policy });
+		},
+	)
+	// Query current room security & audio moderation policy (Host passes X-Host-Token for speak requests queue).
+	.get("/:room/policy", rpc.withParam(z.object({ room: nameSchema })), async (c) => {
+		const room = c.req.valid("param").room;
+		const identity = c.req.query("identity") ?? undefined;
+		const hostToken = c.req.header("x-host-token") ?? undefined;
+		return c.json(buildRoomPolicySnapshot(room, { identity, hostToken }));
+	})
+	// Host/Admin updates room password (public vs private) and guest audio moderation mode.
+	.post(
+		"/:room/policy",
+		rpc.withParam(z.object({ room: nameSchema })),
+		rpc.withJson(
+			z.object({
+				hostToken: z.string().min(16).max(128),
+				password: z.string().max(128).nullable().optional(),
+				clearPassword: z.boolean().optional(),
+				audioMode: audioModeSchema.optional(),
+			}),
+		),
+		async (c) => {
+			const room = c.req.valid("param").room;
+			const body = c.req.valid("json");
+			const res = await upsertRoomPolicy(room, body);
+			if (!res.ok) return c.json({ error: res.error }, 403);
+			return c.json(res.snapshot);
+		},
+	)
+	// Guest submits or cancels a "Request to Speak" (raise hand) in hard_mute rooms.
+	.post(
+		"/:room/speak-request",
+		rpc.withParam(z.object({ room: nameSchema })),
+		rpc.withJson(
+			z.object({
+				secret: secretSchema,
+				name: z.string().max(48).optional(),
+				cancel: z.boolean().optional(),
+			}),
+		),
+		async (c) => {
+			const room = c.req.valid("param").room;
+			const { secret, name, cancel } = c.req.valid("json");
+			const identity = await guest(secret, room);
+			return c.json(setGuestSpeakRequest(room, identity, name ?? "Guest", Boolean(cancel)));
+		},
+	)
+	// Host/Admin approves or revokes speaking permission for a guest (or mutes all).
+	.post(
+		"/:room/speak-decision",
+		rpc.withParam(z.object({ room: nameSchema })),
+		rpc.withJson(
+			z.object({
+				hostToken: z.string().min(16).max(128),
+				identity: z.string().max(128).optional(),
+				allow: z.boolean().optional(),
+				dismiss: z.boolean().optional(),
+				muteAll: z.boolean().optional(),
+			}),
+		),
+		async (c) => {
+			const room = c.req.valid("param").room;
+			const body = c.req.valid("json");
+			const res = applyHostSpeakDecision(room, body);
+			if (!res.ok) return c.json({ error: res.error }, 403);
+			return c.json(res.snapshot);
 		},
 	)
 	// Open to anyone, as joining as a fresh guest is: the identity is new, so it widens no one's grant.

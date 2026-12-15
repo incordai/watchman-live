@@ -13,6 +13,7 @@ import {
 	Switch,
 } from "solid-js";
 import type { JSX } from "solid-js/jsx-runtime";
+import type * as Api from "./api";
 import * as Capture from "./capture";
 import { StreamButton } from "./components/stream";
 import Tooltip from "./components/tooltip";
@@ -42,6 +43,8 @@ export function Controls(props: {
 	room: Room;
 	local: Local;
 	canvas: Canvas;
+	policy?: Accessor<Api.RoomPolicySnapshot | null>;
+	onToggleSpeakRequest?: () => void;
 }): JSX.Element {
 	const mobile = isMobile();
 	const [expandedSection, setExpandedSection] = createSignal<MobileSection>(null);
@@ -154,7 +157,39 @@ export function Controls(props: {
 								mobile() && expandedSection() === "publish" ? "slideInFromLeft 0.3s ease-out" : "none",
 						}}
 					>
-						<Microphone local={props.local} />
+						<Microphone
+							local={props.local}
+							lockedByHost={() => {
+								const p = props.policy?.();
+								return Boolean(p && p.audioMode === "hard_mute" && !p.canUnmute);
+							}}
+						/>
+						<Show when={props.policy?.()?.audioMode === "hard_mute" && !props.policy?.()?.canUnmute}>
+							<Tooltip
+								content={
+									props.policy?.()?.speakRequested
+										? "Hand raised — tap to cancel speak request"
+										: "Request to speak (host must approve)"
+								}
+								position="top"
+							>
+								<button
+									type="button"
+									onClick={() => props.onToggleSpeakRequest?.()}
+									class="flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-sm font-medium backdrop-blur-sm transition-all cursor-pointer"
+									classList={{
+										"border-amber-400/70 bg-amber-500/25 text-amber-200": Boolean(props.policy?.()?.speakRequested),
+										"border-white/25 bg-black/55 text-white hover:bg-white/15": !props.policy?.()?.speakRequested,
+									}}
+									aria-label="Request to speak"
+								>
+									<span class="icon-[mdi--hand-back-right-outline] text-lg" />
+									<span class={mobile() ? "sr-only" : undefined}>
+										{props.policy?.()?.speakRequested ? "Hand Raised" : "Request to Speak"}
+									</span>
+								</button>
+							</Tooltip>
+						</Show>
 						<Camera local={props.local} room={props.room} />
 						<Screen local={props.local} room={props.room} />
 					</div>
@@ -295,7 +330,7 @@ function CaptureStatus(props: {
 }
 
 // The microphone toggle and device picker, which retries a failed capture.
-export function Microphone(props: { local: Local }): JSX.Element {
+export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolean> }): JSX.Element {
 	const failed = new Computed((effect) => Capture.failure(effect.get(props.local.microphone.out.state)));
 	onCleanup(() => failed.close());
 	const retry = new Capture.Retry({
@@ -308,7 +343,12 @@ export function Microphone(props: { local: Local }): JSX.Element {
 		],
 	});
 	onCleanup(() => retry.close());
+	const locked = () => Boolean(props.lockedByHost?.());
 	const toggle = () => {
+		if (locked()) {
+			props.local.core.microphone.enabled.set(false);
+			return;
+		}
 		props.local.core.microphone.enabled.update((prev: boolean) => !prev);
 	};
 	const root = solid(props.local.camera.audio.root);
@@ -380,10 +420,20 @@ export function Microphone(props: { local: Local }): JSX.Element {
 				error={state() === "failed" ? error() : undefined}
 				retry={() => retry.start()}
 			/>
-			<Tooltip content={enabled() ? "Disable microphone" : "Enable microphone"} position="top">
+			<Tooltip
+				content={
+					locked()
+						? "Mic locked by host (Hard Mute) — tap Request to Speak"
+						: enabled()
+							? "Disable microphone"
+							: "Enable microphone"
+				}
+				position="top"
+			>
 				<button
 					type="button"
 					onClick={toggle}
+					disabled={locked()}
 					class="relative border hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded"
 					role="switch"
 					aria-checked={enabled()}
@@ -394,18 +444,21 @@ export function Microphone(props: { local: Local }): JSX.Element {
 						"border-white": !!root(),
 						"border-transparent": !root(),
 						"text-red-500": root() && volume() === 0,
+						"opacity-50 cursor-not-allowed text-amber-300": locked(),
 					}}
 				>
 					<Visualize audio={props.local.camera.audio} />
 					<span
 						class={
-							state() === "pending"
-								? "icon-[mdi--loading] animate-spin"
-								: state() === "failed"
-									? "icon-[mdi--microphone-message]"
-									: source()
-										? "icon-[mdi--microphone]"
-										: "icon-[mdi--microphone-off]"
+							locked()
+								? "icon-[mdi--microphone-off]"
+								: state() === "pending"
+									? "icon-[mdi--loading] animate-spin"
+									: state() === "failed"
+										? "icon-[mdi--microphone-message]"
+										: source()
+											? "icon-[mdi--microphone]"
+											: "icon-[mdi--microphone-off]"
 						}
 					/>
 				</button>
