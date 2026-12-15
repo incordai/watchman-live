@@ -26,6 +26,8 @@ export class BroadcastRenderer {
 	#u_depth: Uniform1f;
 	#u_radius: Uniform1f;
 	#u_size: Uniform2f;
+	#u_frameSize: Uniform2f;
+	#u_avatarSize: Uniform2f;
 	#u_opacity: Uniform1f;
 	#u_frameOpacity: Uniform1f;
 	#u_frameTexture: Uniform1i;
@@ -44,6 +46,8 @@ export class BroadcastRenderer {
 		this.#u_depth = this.#program.createUniform1f("u_depth");
 		this.#u_radius = this.#program.createUniform1f("u_radius");
 		this.#u_size = this.#program.createUniform2f("u_size");
+		this.#u_frameSize = this.#program.createUniform2f("u_frameSize");
+		this.#u_avatarSize = this.#program.createUniform2f("u_avatarSize");
 		this.#u_opacity = this.#program.createUniform1f("u_opacity");
 		this.#u_frameOpacity = this.#program.createUniform1f("u_frameOpacity");
 		this.#u_frameTexture = this.#program.createUniform1i("u_frameTexture");
@@ -87,8 +91,12 @@ export class BroadcastRenderer {
 		const radius = 12 * scale;
 		this.#u_radius.set(radius);
 
-		// Set size for SDF calculation
+		// Set size for SDF calculation & aspect-cover UV cropping
 		this.#u_size.set(bounds.size.x, bounds.size.y);
+		const display = broadcast.source.video.display.peek();
+		this.#u_frameSize.set(display?.width ?? bounds.size.x, display?.height ?? bounds.size.y);
+		const avatarSize = broadcast.video.avatarSize.peek();
+		this.#u_avatarSize.set(avatarSize?.x ?? 1, avatarSize?.y ?? 1);
 
 		this.#deformation.set(broadcast);
 

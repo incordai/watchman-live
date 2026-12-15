@@ -142,6 +142,20 @@ export class Video {
 	}
 
 	#runTargetSize(effect: Effect) {
+		const viewport = effect.get(this.broadcast.canvas.viewport);
+		const isScreenShare = /(?:^|\/)screen(?:\.hang)?$/.test(this.broadcast.path);
+		const isMobileViewport = viewport.x > 0 && viewport.y > 0 && Math.min(viewport.x, viewport.y) <= 640;
+
+		if (isMobileViewport && !isScreenShare) {
+			// Mobile Portrait -> 6:9 vertical story-style tile; Mobile Landscape (rotated) -> 1:1 square tile.
+			if (viewport.y > viewport.x) {
+				this.targetSize.set(Vector.create(480, 720));
+			} else {
+				this.targetSize.set(Vector.create(540, 540));
+			}
+			return;
+		}
+
 		const display = effect.get(this.broadcast.source.video.display);
 		if (display) {
 			this.targetSize.set(Vector.create(display.width, display.height));
