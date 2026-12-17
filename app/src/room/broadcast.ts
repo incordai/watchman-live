@@ -162,8 +162,8 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	}
 
 	// Decides the simulcast size to use based on the number of pixels.
-	// Quantizes into two stable tiers and pins bitrate so WebSocket bandwidth probe variance
-	// never flip-flops HD <-> SD mid-call (which causes 16px aspect shifts and 100ms frame jumps).
+	// Caps mobile camera tiles at SD (640x360) so 3x HiDPI phones don't pull 720p HD over mobile links,
+	// while leaving bitrate adaptive so @moq/watch ABR still handles congestion cleanly.
 	#runTarget(source: WatchBroadcast, effect: Effect) {
 		const display = effect.get(source.video.display);
 		if (!display) return;
@@ -171,12 +171,13 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		const scale = effect.get(this.scale);
 		const zoom = effect.get(this.zoom);
 		const ratio = effect.get(Settings.render.scale);
-
+		const viewport = effect.get(this.canvas.viewport);
 		const isScreenShare = /(?:^|\/)screen(?:\.hang)?$/.test(this.path);
+		const isMobileViewport = viewport.x > 0 && viewport.y > 0 && Math.min(viewport.x, viewport.y) <= 640;
 		const requested = targetPixels(display, scale, zoom, ratio);
-		const stablePixels = isScreenShare || requested > 640 * 360 * 1.5 ? 1280 * 720 : 640 * 360;
-		const stableBitrate = isScreenShare ? 4_000_000 : 2_500_000;
-		effect.set(source.video.target, { pixels: stablePixels, bitrate: stableBitrate });
+		const pixels = !isScreenShare && isMobileViewport ? Math.min(requested, 640 * 360) : requested;
+
+		effect.set(source.video.target, { pixels });
 	}
 
 	// Update the time-based fades for a frame at `now`.

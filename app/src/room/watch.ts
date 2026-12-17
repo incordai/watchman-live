@@ -1,4 +1,3 @@
-import * as Clock from "@moq/clock";
 import type * as Catalog from "@moq/hang/catalog";
 import type * as Moq from "@moq/net";
 import { Metadata } from "@moq/room";
@@ -64,21 +63,14 @@ export class WatchBroadcast {
 	constructor(props: WatchBroadcastProps) {
 		const visible = new Signal<Watch.Video.Visible>("never");
 		const muted = new Signal(true);
-		const delay = new Signal<Watch.Delay>("auto");
 		this.signals.run((effect) => visible.set(effect.get(props.video) ? "always" : "never"));
 		this.signals.run((effect) => muted.set(!effect.get(props.audio)));
-		// Over WebSocket fallback (all Safari/iOS and proxied links), TCP burst delivery causes tight live
-		// buffers to drop/snap frames continuously; a 120ms playout delay absorbs burst jitter smoothly.
-		this.signals.run((effect) => {
-			delay.set(effect.get(props.connection.transport) === "webtransport" ? "auto" : Clock.Duration.millis(120));
-		});
 
 		this.#player = new Watch.Player({
 			origin: props.connection.origin,
 			name: props.name,
 			// The room only creates this once the broadcast is announced.
 			follow: false,
-			delay,
 			video: { target: this.#target, visible },
 			audio: { muted, volume: 0 },
 			// Share the connection's receive estimate with every other tile, so ABR and probing see the whole room.
