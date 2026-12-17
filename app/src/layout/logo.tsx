@@ -3,10 +3,29 @@ import { createMemo } from "solid-js";
 import { solid } from "../util/solid";
 
 // Watchman Live by Incord AI logo with live connection status dot.
-export function Logo(props: { connection?: Moq.Connection }) {
+export function Logo(props: { connection?: Moq.Connection; compact?: boolean }) {
 	const status = props.connection ? solid(props.connection.status) : () => "connected";
 
 	const isOffline = createMemo(() => status() === "disconnected");
+	const isConnecting = createMemo(() => status() === "connecting");
+
+	const dotColor = () => (isOffline() ? "bg-red-400" : isConnecting() ? "bg-amber-400 animate-pulse" : "bg-emerald-400");
+	const statusLabel = () => (isOffline() ? "Offline" : isConnecting() ? "Connecting…" : "Live");
+
+	if (props.compact) {
+		return (
+			<div
+				class="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-black/75 backdrop-blur-md relative"
+				title={`Watchman Live · ${statusLabel()}`}
+				aria-label={`Connection status: ${statusLabel()}`}
+			>
+				<img src="/image/watchman-logo.png" alt="Watchman" class="h-5 w-5 rounded object-contain" />
+				<span
+					class={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-black ${dotColor()}`}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<a
@@ -19,10 +38,7 @@ export function Logo(props: { connection?: Moq.Connection }) {
 			<div class="flex flex-col leading-tight">
 				<span class="flex items-center gap-1.5 text-sm font-semibold tracking-tight text-white">
 					Watchman Live
-					<span
-						class={`inline-block h-2 w-2 rounded-full ${isOffline() ? "bg-red-400" : "bg-emerald-400"}`}
-						title={isOffline() ? "Offline" : "Live"}
-					/>
+					<span class={`inline-block h-2 w-2 rounded-full ${dotColor()}`} title={statusLabel()} />
 				</span>
 				<span class="text-[10px] font-medium tracking-wide text-white/55">by Incord AI</span>
 			</div>

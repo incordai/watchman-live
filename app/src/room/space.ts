@@ -8,6 +8,8 @@ import { AudioRenderer } from "./gl/audio";
 import { BorderRenderer } from "./gl/border";
 import { BroadcastRenderer } from "./gl/broadcast";
 import type { GLContext } from "./gl/context";
+import { computeGridLayout, findNearestSlotIndex, type GridTileRect, reorderGridItems } from "./gridLayout";
+import { Vector } from "./geometry";
 import type { HangLocalSource } from "./local";
 import { LIVE_EXPIRY, type Point, type Position } from "./metadata";
 import * as Physics from "./physics";
@@ -23,8 +25,34 @@ export class Space {
 	// All of the broadcasts stored in z-index order.
 	ordered = new Signal<Broadcast[]>([]);
 
+	// Fit-All vs Scroll grid layout state (shared across mobile and desktop web rooms).
+	fitAll = new Signal<boolean>(false);
+	scrollY = new Signal<number>(0);
+	maxScrollY = new Signal<number>(0);
+
 	// A lookup of broadcasts by path.
 	lookup = new Map<string, Broadcast>();
+
+	// Stable non-overlapping slot order (independent of z-index bumps from chat/audio).
+	#gridOrder: Broadcast[] = [];
+	#gridSlots: GridTileRect[] = [];
+	#gridDrag?: {
+		broadcast: Broadcast;
+		ox: number;
+		oy: number;
+		lastX: number;
+		lastY: number;
+	};
+	#gridTouch?: {
+		kind: "pending" | "scroll" | "reorder";
+		startX: number;
+		startY: number;
+		startScrollY: number;
+		broadcast?: Broadcast;
+		ox: number;
+		oy: number;
+		holdTimer: ReturnType<typeof setTimeout> | null;
+	};
 
 	// The broadcasts that have been closed and are fading away.
 	#rip: Broadcast[] = [];
@@ -106,12 +134,100 @@ export class Space {
 		});
 	}
 
+	/** Toggle Fit-All (shrink every participant onto one screen with zero scroll) vs Scroll view. */
+	toggleFitAll() {
+		const next = !this.fitAll.peek();
+		this.fitAll.set(next);
+		if (next) this.scrollY.set(0);
+	}
+
+	#clearGridTouchHold() {
+		if (this.#gridTouch?.holdTimer != null) {
+			clearTimeout(this.#gridTouch.holdTimer);
+			this.#gridTouch.holdTimer = null;
+		}
+	}
+
+	#gridHit(point: Vector): Broadcast | undefined {
+		for (let i = this.#gridOrder.length - 1; i >= 0; i--) {
+			const b = this.#gridOrder[i];
+			if (b.bounds.peek().contains(point)) return b;
+		}
+		return undefined;
+	}
+
+	#moveGridDrag(point: Vector) {
+		const drag = this.#gridDrag;
+		if (!drag) return;
+		const dx = point.x - drag.lastX;
+		const dy = point.y - drag.lastY;
+		drag.lastX = point.x;
+		drag.lastY = point.y;
+
+		const nx = point.x - drag.ox;
+		const ny = point.y - drag.oy;
+		const b = drag.broadcast;
+		const size = b.bounds.peek().size;
+		b.bounds.mutate((bounds) => {
+			bounds.position.x = nx;
+			bounds.position.y = ny;
+		});
+		b.deform.velocity = b.deform.velocity.add(Vector.create(dx * 0.25, dy * 0.25));
+
+		if (this.#gridSlots.length === this.#gridOrder.length) {
+			const fromIdx = this.#gridOrder.indexOf(b);
+			const targetIdx = findNearestSlotIndex(this.#gridSlots, nx + size.x * 0.5, ny + size.y * 0.5);
+			if (fromIdx >= 0 && targetIdx >= 0 && targetIdx !== fromIdx) {
+				this.#gridOrder = reorderGridItems(this.#gridOrder, fromIdx, targetIdx);
+			}
+		}
+	}
+
+	#endGridGesture() {
+		this.#clearGridTouchHold();
+		this.#gridTouch = undefined;
+		if (this.#gridDrag) {
+			this.#gridDrag = undefined;
+			document.body.style.cursor = "default";
+		}
+	}
+
 	#onMouseDown(e: MouseEvent) {
-		const broadcast = this.#gesture.down(this.canvas.relative(e.clientX, e.clientY));
+		const point = this.canvas.relative(e.clientX, e.clientY);
+		if (!this.profile) {
+			const hit = this.#gridHit(point);
+			if (hit) {
+				const b = hit.bounds.peek();
+				const ox = point.x - b.position.x;
+				const oy = point.y - b.position.y;
+				hit.dragPoint.set(Vector.create(ox / Math.max(1, b.size.x), oy / Math.max(1, b.size.y)));
+				this.#gridDrag = { broadcast: hit, ox, oy, lastX: point.x, lastY: point.y };
+				document.body.style.cursor = "grabbing";
+				return;
+			}
+			if (!this.fitAll.peek() && this.maxScrollY.peek() > 0) {
+				this.#gridTouch = {
+					kind: "scroll",
+					startX: point.x,
+					startY: point.y,
+					startScrollY: this.scrollY.peek(),
+					ox: 0,
+					oy: 0,
+					holdTimer: null,
+				};
+				document.body.style.cursor = "grabbing";
+			}
+			return;
+		}
+		const broadcast = this.#gesture.down(point);
 		if (broadcast) document.body.style.cursor = Gesture.locked(broadcast) ? "not-allowed" : "grabbing";
 	}
 
 	#onMouseRelease() {
+		if (!this.profile) {
+			this.#endGridGesture();
+			return;
+		}
 		this.#release(this.#gesture.up());
 	}
 
@@ -135,6 +251,29 @@ export class Space {
 			viewport.x > 0 && viewport.y > 0
 				? { x: mouse.x / viewport.x - 0.5, y: mouse.y / viewport.y - 0.5 }
 				: undefined;
+
+		if (!this.profile) {
+			if (this.#gridTouch?.kind === "scroll") {
+				const deltaY = this.#gridTouch.startY - mouse.y;
+				const next = Math.max(0, Math.min(this.maxScrollY.peek(), this.#gridTouch.startScrollY + deltaY));
+				this.scrollY.set(next);
+				return;
+			}
+			if (this.#gridDrag) {
+				this.#moveGridDrag(mouse);
+				return;
+			}
+			const broadcast = this.#gridHit(mouse);
+			if (broadcast) {
+				this.#hover(broadcast);
+				document.body.style.cursor = "grab";
+			} else {
+				this.#hover(undefined);
+				document.body.style.cursor = "default";
+			}
+			return;
+		}
+
 		if (this.#gesture.move(mouse)) return;
 
 		const broadcast = this.#gesture.at(mouse);
@@ -148,6 +287,14 @@ export class Space {
 	}
 
 	#onMouseWheel(e: WheelEvent) {
+		if (!this.profile) {
+			if (!this.fitAll.peek() && this.maxScrollY.peek() > 0) {
+				e.preventDefault();
+				const next = Math.max(0, Math.min(this.maxScrollY.peek(), this.scrollY.peek() + e.deltaY));
+				this.scrollY.set(next);
+			}
+			return;
+		}
 		const mouse = this.canvas.relative(e.clientX, e.clientY);
 		const dragging = this.#gesture.dragging;
 
@@ -171,14 +318,114 @@ export class Space {
 	// Cancel a touch only while a gesture holds a tile, so a swipe on no tile scrolls the profile page. The joined room's
 	// canvas sets `touch-action: none` instead (`App` in `sup.tsx`), which keeps its background swipes from the browser.
 	#onTouchStart(e: TouchEvent) {
+		if (!this.profile) {
+			if (e.touches.length !== 1) return;
+			const point = this.canvas.relative(e.touches[0].clientX, e.touches[0].clientY);
+			const hit = this.#gridHit(point);
+			const canScroll = !this.fitAll.peek() && this.maxScrollY.peek() > 0;
+			this.#clearGridTouchHold();
+			if (!hit) {
+				if (canScroll) {
+					this.#gridTouch = {
+						kind: "scroll",
+						startX: point.x,
+						startY: point.y,
+						startScrollY: this.scrollY.peek(),
+						ox: 0,
+						oy: 0,
+						holdTimer: null,
+					};
+					e.preventDefault();
+				}
+				return;
+			}
+			const b = hit.bounds.peek();
+			const ox = point.x - b.position.x;
+			const oy = point.y - b.position.y;
+			if (canScroll) {
+				const holdTimer = setTimeout(() => {
+					const cur = this.#gridTouch;
+					if (!cur || cur.kind !== "pending" || !cur.broadcast) return;
+					cur.kind = "reorder";
+					cur.holdTimer = null;
+					cur.broadcast.dragPoint.set(
+						Vector.create(cur.ox / Math.max(1, cur.broadcast.bounds.peek().size.x), cur.oy / Math.max(1, cur.broadcast.bounds.peek().size.y)),
+					);
+					this.#gridDrag = {
+						broadcast: cur.broadcast,
+						ox: cur.ox,
+						oy: cur.oy,
+						lastX: cur.startX,
+						lastY: cur.startY,
+					};
+				}, 180);
+				this.#gridTouch = {
+					kind: "pending",
+					startX: point.x,
+					startY: point.y,
+					startScrollY: this.scrollY.peek(),
+					broadcast: hit,
+					ox,
+					oy,
+					holdTimer,
+				};
+			} else {
+				hit.dragPoint.set(Vector.create(ox / Math.max(1, b.size.x), oy / Math.max(1, b.size.y)));
+				this.#gridTouch = {
+					kind: "reorder",
+					startX: point.x,
+					startY: point.y,
+					startScrollY: this.scrollY.peek(),
+					broadcast: hit,
+					ox,
+					oy,
+					holdTimer: null,
+				};
+				this.#gridDrag = { broadcast: hit, ox, oy, lastX: point.x, lastY: point.y };
+			}
+			e.preventDefault();
+			return;
+		}
 		if (this.#gesture.touchStart(this.#fingers(e.touches))) e.preventDefault();
 	}
 
 	#onTouchMove(e: TouchEvent) {
+		if (!this.profile) {
+			if (e.touches.length !== 1 || !this.#gridTouch) return;
+			const point = this.canvas.relative(e.touches[0].clientX, e.touches[0].clientY);
+			if (this.#gridTouch.kind === "pending") {
+				if (Math.hypot(point.x - this.#gridTouch.startX, point.y - this.#gridTouch.startY) > 8) {
+					this.#clearGridTouchHold();
+					this.#gridTouch.kind = "scroll";
+				} else {
+					e.preventDefault();
+					return;
+				}
+			}
+			if (this.#gridTouch.kind === "scroll") {
+				const deltaY = this.#gridTouch.startY - point.y;
+				const next = Math.max(0, Math.min(this.maxScrollY.peek(), this.#gridTouch.startScrollY + deltaY));
+				this.scrollY.set(next);
+				e.preventDefault();
+				return;
+			}
+			if (this.#gridDrag) {
+				this.#moveGridDrag(point);
+				e.preventDefault();
+			}
+			return;
+		}
 		if (this.#gesture.touchMove(this.#fingers(e.touches))) e.preventDefault();
 	}
 
 	#onTouchEnd(e: TouchEvent) {
+		if (!this.profile) {
+			if (e.touches.length === 0) {
+				this.#endGridGesture();
+				if (e.cancelable) e.preventDefault();
+			}
+			return;
+		}
 		const ended = Array.from(e.changedTouches, (touch) => touch.identifier);
 		this.#release(this.#gesture.touchEnd(ended, this.#fingers(e.touches)));
 
@@ -188,6 +435,10 @@ export class Space {
 	}
 
 	#onTouchCancel() {
+		if (!this.profile) {
+			this.#endGridGesture();
+			return;
+		}
 		this.#release(this.#gesture.touchCancel());
 	}
 
@@ -228,6 +479,7 @@ export class Space {
 		}
 
 		this.lookup.set(id, broadcast);
+		this.#gridOrder.push(broadcast);
 
 		// Insert the broadcast into the room based on it's z-index.
 		this.ordered.update((prev) => [...prev, broadcast]);
@@ -329,6 +581,10 @@ export class Space {
 		broadcast.setOnline(false);
 
 		this.lookup.delete(path);
+		this.#gridOrder = this.#gridOrder.filter((b) => b !== broadcast);
+		if (this.#gridDrag?.broadcast === broadcast) {
+			this.#endGridGesture();
+		}
 		this.#leave(broadcast);
 
 		// Move it from the main list to the rip list.
@@ -441,6 +697,32 @@ export class Space {
 			broadcast.step();
 		}
 
+		if (!this.profile) {
+			const viewport = this.canvas.viewport.peek();
+			const layout = computeGridLayout({
+				count: this.#gridOrder.length,
+				stageWidth: viewport.x,
+				stageHeight: viewport.y,
+				mobile: viewport.x < 768,
+				fitAll: this.fitAll.peek(),
+				scrollY: this.scrollY.peek(),
+			});
+			this.#gridSlots = layout.slots;
+			if (Math.abs(this.maxScrollY.peek() - layout.maxScrollY) > 0.5) {
+				this.maxScrollY.set(layout.maxScrollY);
+			}
+			if (Math.abs(this.scrollY.peek() - layout.clampedScrollY) > 0.5) {
+				this.scrollY.set(layout.clampedScrollY);
+			}
+			for (let i = 0; i < this.#gridOrder.length; i++) {
+				const broadcast = this.#gridOrder[i];
+				const slot = layout.slots[i];
+				if (!slot) continue;
+				broadcast.stepToSlot(slot, this.#gridDrag?.broadcast === broadcast);
+			}
+			return;
+		}
+
 		const broadcasts = this.ordered.peek();
 
 		for (const broadcast of broadcasts) {
@@ -500,7 +782,7 @@ export class Space {
 		}
 
 		// Render all broadcasts (except dragging)
-		const dragging = this.#gesture.dragging;
+		const dragging = this.#gridDrag?.broadcast ?? this.#gesture.dragging;
 		for (const broadcast of broadcasts) {
 			if (dragging !== broadcast) {
 				renderers.broadcast.render(broadcast, this.canvas.camera, this.#stack.top);
@@ -549,7 +831,10 @@ export class Space {
 			broadcast.close();
 		}
 
+		this.#endGridGesture();
 		this.#rip = [];
+		this.#gridOrder = [];
+		this.#gridSlots = [];
 		this.ordered.set([]);
 		this.lookup.clear();
 	}

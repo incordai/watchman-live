@@ -14,6 +14,16 @@ interface LocalProps {
 	avatar?: Signal<string | undefined> | string;
 }
 
+/** Detect mobile phones/tablets where dual 720p@30fps encoding + WebSocket uplink causes thermal/pacing jitter. */
+function isMobilePublishingDevice(): boolean {
+	if (typeof navigator === "undefined") return false;
+	if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
+	if (typeof window !== "undefined" && navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) <= 768) {
+		return true;
+	}
+	return false;
+}
+
 /**
  * Local camera and screen, wrapping `@moq/room` Local and adding hang.live
  * location/chat catalog extras plus the 3D-layer source shape.
@@ -53,6 +63,16 @@ export class Local {
 			},
 		});
 		this.#signals.cleanup(() => this.core.close());
+		if (isMobilePublishingDevice()) {
+			// Cap mobile camera capture to steady 640x360@24fps so hardware encoders never starve/reorder
+			// over mobile WebSocket uplinks and HD/SD renditions keep identical aspect ratios (zero crop jump).
+			this.webcam.constraints.set({
+				width: { ideal: 640 },
+				height: { ideal: 360 },
+				frameRate: { ideal: 24 },
+				facingMode: { ideal: "user" },
+			});
+		}
 		this.#signals.run((effect) => {
 			this.webcam.device.preferred.set(effect.get(Settings.camera.device));
 			// Pin the resolved OS default for the mic so capture matches the user's default input.

@@ -162,6 +162,8 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	}
 
 	// Decides the simulcast size to use based on the number of pixels.
+	// Quantizes into two stable tiers and pins bitrate so WebSocket bandwidth probe variance
+	// never flip-flops HD <-> SD mid-call (which causes 16px aspect shifts and 100ms frame jumps).
 	#runTarget(source: WatchBroadcast, effect: Effect) {
 		const display = effect.get(source.video.display);
 		if (!display) return;
@@ -170,7 +172,11 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		const zoom = effect.get(this.zoom);
 		const ratio = effect.get(Settings.render.scale);
 
-		effect.set(source.video.target, { pixels: targetPixels(display, scale, zoom, ratio) });
+		const isScreenShare = /(?:^|\/)screen(?:\.hang)?$/.test(this.path);
+		const requested = targetPixels(display, scale, zoom, ratio);
+		const stablePixels = isScreenShare || requested > 640 * 360 * 1.5 ? 1280 * 720 : 640 * 360;
+		const stableBitrate = isScreenShare ? 4_000_000 : 2_500_000;
+		effect.set(source.video.target, { pixels: stablePixels, bitrate: stableBitrate });
 	}
 
 	// Update the time-based fades for a frame at `now`.
@@ -281,6 +287,39 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 		// Slow down the velocity for the next frame.
 		this.velocity = this.velocity.mult(0.5);
+	}
+
+	/** Step this tile cleanly toward a non-overlapping grid slot (used in live rooms on mobile & desktop). */
+	stepToSlot(slot: { x: number; y: number; w: number; h: number }, dragging: boolean) {
+		this.audio.tick();
+		this.deform.step();
+
+		const bounds = this.bounds.peek();
+		const viewport = this.canvas.viewport.peek();
+		if (Math.abs(this.zoom.peek() - 1) > 0.002) {
+			this.zoom.set(1);
+		}
+
+		if (!dragging) {
+			const dx = slot.x - bounds.position.x;
+			const dy = slot.y - bounds.position.y;
+			const dw = slot.w - bounds.size.x;
+			const dh = slot.h - bounds.size.y;
+			if (Math.abs(dx) >= 0.05 || Math.abs(dy) >= 0.05 || Math.abs(dw) >= 0.05 || Math.abs(dh) >= 0.05) {
+				this.bounds.mutate((b) => {
+					b.position.x = Math.abs(dx) < 0.75 ? slot.x : b.position.x + dx * 0.28;
+					b.position.y = Math.abs(dy) < 0.75 ? slot.y : b.position.y + dy * 0.28;
+					b.size.x = Math.abs(dw) < 0.75 ? slot.w : b.size.x + dw * 0.28;
+					b.size.y = Math.abs(dh) < 0.75 ? slot.h : b.size.y + dh * 0.28;
+				});
+			}
+			this.velocity = Vector.create(0, 0);
+		}
+
+		if (viewport.x > 0) {
+			const pan = this.bounds.peek().middle().x / viewport.x - 0.5;
+			this.audio.pan.set(Math.min(Math.max(pan, -1), 1));
+		}
 	}
 
 	// Called when online status changes to trigger fade transition

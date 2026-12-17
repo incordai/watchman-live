@@ -21,6 +21,7 @@ import type { Room } from "./room";
 import { detach, level } from "./room/audio";
 import type { Canvas } from "./room/canvas";
 import type { HangLocalSource, Local } from "./room/local";
+import type { Space } from "./room/space";
 import {
 	downloadRecording,
 	formatRecordingDuration,
@@ -34,9 +35,9 @@ import * as Speaker from "./speaker";
 import { isMobile } from "./util/mobile";
 import { onClickOutside, solid } from "./util/solid";
 
-type MobileSection = "publish" | "settings" | null;
-
-// The room's toolbar for publishing and settings, collapsed into sections on mobile.
+// The room's toolbar for publishing and settings:
+// - Mobile: ALL controls in a single vertical right-side rail; ONLY chat input at the bottom.
+// - Desktop / Web: left publish controls, center chat input, right room controls + Fit-All toggle.
 export function Controls(props: {
 	name: string;
 	mode?: LiveMode;
@@ -47,227 +48,131 @@ export function Controls(props: {
 	onToggleSpeakRequest?: () => void;
 }): JSX.Element {
 	const mobile = isMobile();
-	const [expandedSection, setExpandedSection] = createSignal<MobileSection>(null);
 
-	const toggleSection = (section: MobileSection) => {
-		setExpandedSection((prev) => (prev === section ? null : section));
-	};
-
-	const collapseAll = () => {
-		setExpandedSection(null);
-	};
-
-	// Check if any publish source is active
-	const micActive = solid(props.local.camera.audio.root);
-	const cameraActive = solid(props.local.webcam.out.source);
-	const screenActive = solid(props.local.screen.out.source);
-	const anySourceActive = createMemo(() => !!micActive() || !!cameraActive() || !!screenActive());
-
-	// Close expanded sections when clicking outside (mobile only)
-	let publishRef: HTMLDivElement | undefined;
-	let settingsRef: HTMLDivElement | undefined;
-
-	onClickOutside(() => {
-		const expanded = expandedSection();
-		return [expanded === "publish" ? publishRef : expanded === "settings" ? settingsRef : undefined];
-	}, collapseAll);
+	const speakButton = () => (
+		<Show when={props.policy?.()?.audioMode === "hard_mute" && !props.policy?.()?.canUnmute}>
+			<Tooltip
+				content={
+					props.policy?.()?.speakRequested
+						? "Hand raised — tap to cancel speak request"
+						: "Request to speak (host must approve)"
+				}
+				position="top"
+			>
+				<button
+					type="button"
+					onClick={() => props.onToggleSpeakRequest?.()}
+					class="flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-sm font-medium backdrop-blur-sm transition-all cursor-pointer"
+					classList={{
+						"border-amber-400/70 bg-amber-500/25 text-amber-200": Boolean(props.policy?.()?.speakRequested),
+						"border-white/25 bg-black/55 text-white hover:bg-white/15": !props.policy?.()?.speakRequested,
+					}}
+					aria-label="Request to speak"
+				>
+					<span class="icon-[mdi--hand-back-right-outline] text-lg" />
+					<span class={mobile() ? "sr-only" : undefined}>
+						{props.policy?.()?.speakRequested ? "Hand Raised" : "Request to Speak"}
+					</span>
+				</button>
+			</Tooltip>
+		</Show>
+	);
 
 	return (
 		<>
-			<style>
-				{`
-					@keyframes slideInFromLeft {
-						from {
-							opacity: 0;
-							transform: translateX(-20px);
-						}
-						to {
-							opacity: 1;
-							transform: translateX(0);
-						}
-					}
-					@keyframes slideInFromRight {
-						from {
-							opacity: 0;
-							transform: translateX(20px);
-						}
-						to {
-							opacity: 1;
-							transform: translateX(0);
-						}
-					}
-				`}
-			</style>
+			<ScrollTrack space={props.room.space} mobile={mobile} />
 
-			{/* Left: Publish section */}
-			<div
-				ref={publishRef}
-				class="fixed bottom-0 left-0 z-[11] flex items-end gap-4 p-4 text-shadow-lg text-xl pointer-events-auto leading-none transition-all duration-300 ease-in-out"
-				style={{
-					width: mobile() && expandedSection() === "publish" ? "100vw" : "fit-content",
-					opacity: mobile() && expandedSection() && expandedSection() !== "publish" ? "0" : "1",
-					"pointer-events":
-						mobile() && expandedSection() && expandedSection() !== "publish" ? "none" : "auto",
-				}}
-			>
-				<Show
-					when={!mobile() || expandedSection() === "publish"}
-					fallback={
-						<Tooltip content="Publish" position="top">
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									toggleSection("publish");
-								}}
-								class="border hover:bg-gray-700 hover:text-purple-400 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded relative"
-								classList={{
-									"border-white": anySourceActive(),
-									"border-transparent": !anySourceActive(),
-								}}
-								aria-label="Open publish menu"
-							>
-								<Show when={micActive()}>
-									<Visualize audio={props.local.camera.audio} />
-								</Show>
-								<span class="icon-[mdi--broadcast]" />
-							</button>
-						</Tooltip>
-					}
-				>
-					<Show when={mobile() && expandedSection() === "publish"}>
-						<Tooltip content="Close" position="top">
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									collapseAll();
-								}}
-								class="border border-transparent hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded text-red-500"
-								aria-label="Collapse publish menu"
-							>
-								<span class="icon-[mdi--close]" />
-							</button>
-						</Tooltip>
-					</Show>
-					<div
-						class="flex gap-4 items-end"
-						style={{
-							animation:
-								mobile() && expandedSection() === "publish" ? "slideInFromLeft 0.3s ease-out" : "none",
-						}}
-					>
-						<Microphone
-							local={props.local}
-							lockedByHost={() => {
-								const p = props.policy?.();
-								return Boolean(p && p.audioMode === "hard_mute" && !p.canUnmute);
-							}}
-						/>
-						<Show when={props.policy?.()?.audioMode === "hard_mute" && !props.policy?.()?.canUnmute}>
-							<Tooltip
-								content={
-									props.policy?.()?.speakRequested
-										? "Hand raised — tap to cancel speak request"
-										: "Request to speak (host must approve)"
-								}
-								position="top"
-							>
-								<button
-									type="button"
-									onClick={() => props.onToggleSpeakRequest?.()}
-									class="flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-sm font-medium backdrop-blur-sm transition-all cursor-pointer"
-									classList={{
-										"border-amber-400/70 bg-amber-500/25 text-amber-200": Boolean(props.policy?.()?.speakRequested),
-										"border-white/25 bg-black/55 text-white hover:bg-white/15": !props.policy?.()?.speakRequested,
+			<Show
+				when={mobile()}
+				fallback={
+					<>
+						{/* Desktop Left: Publish section */}
+						<div class="fixed bottom-0 left-0 z-[11] flex items-end gap-4 p-4 text-shadow-lg text-xl pointer-events-auto leading-none">
+							<div class="flex gap-4 items-end">
+								<Microphone
+									local={props.local}
+									lockedByHost={() => {
+										const p = props.policy?.();
+										return Boolean(p && p.audioMode === "hard_mute" && !p.canUnmute);
 									}}
-									aria-label="Request to speak"
-								>
-									<span class="icon-[mdi--hand-back-right-outline] text-lg" />
-									<span class={mobile() ? "sr-only" : undefined}>
-										{props.policy?.()?.speakRequested ? "Hand Raised" : "Request to Speak"}
-									</span>
-								</button>
-							</Tooltip>
-						</Show>
-						<Camera local={props.local} room={props.room} />
-						<Screen local={props.local} room={props.room} />
-					</div>
-				</Show>
-			</div>
+								/>
+								{speakButton()}
+								<Camera local={props.local} room={props.room} />
+								<Screen local={props.local} room={props.room} />
+							</div>
+						</div>
 
-			{/* Center: Chat */}
-			<div
-				class="fixed bottom-0 left-1/2 z-[10] -translate-x-1/2 p-4 text-shadow-lg text-xl pointer-events-auto leading-none transition-all duration-300 ease-in-out flex items-end"
-				style={{
-					opacity: mobile() && expandedSection() ? "0" : "1",
-					"pointer-events": mobile() && expandedSection() ? "none" : "auto",
-				}}
-			>
-				<Chat broadcast={props.local.camera} room={props.room} />
-			</div>
+						{/* Desktop Center: Chat */}
+						<div class="fixed bottom-0 left-1/2 z-[10] -translate-x-1/2 p-4 text-shadow-lg text-xl pointer-events-auto leading-none flex items-end">
+							<Chat broadcast={props.local.camera} room={props.room} />
+						</div>
 
-			{/* Right: Settings section */}
-			<div
-				ref={settingsRef}
-				class="fixed bottom-0 right-0 z-[11] flex items-end gap-4 p-4 text-shadow-lg text-xl pointer-events-auto leading-none transition-all duration-300 ease-in-out"
-				style={{
-					width: mobile() && expandedSection() === "settings" ? "100vw" : "fit-content",
-					"justify-content": mobile() && expandedSection() === "settings" ? "flex-end" : "flex-start",
-					opacity: mobile() && expandedSection() && expandedSection() !== "settings" ? "0" : "1",
-					"pointer-events":
-						mobile() && expandedSection() && expandedSection() !== "settings" ? "none" : "auto",
-				}}
+						{/* Desktop Right: Room & layout controls */}
+						<div class="fixed bottom-0 right-0 z-[11] flex items-end gap-4 p-4 text-shadow-lg text-xl pointer-events-auto leading-none">
+							<div class="flex flex-wrap justify-end min-w-0 gap-3 items-end">
+								<RecordAndDecodeButton
+									name={props.name}
+									mode={props.mode ?? "team"}
+									room={props.room}
+									canvas={props.canvas}
+								/>
+								<FitAllButton space={props.room.space} />
+								<Volume />
+								<Advanced />
+								<Fullscreen canvas={props.canvas} />
+							</div>
+						</div>
+					</>
+				}
 			>
-				<Show
-					when={!mobile() || expandedSection() === "settings"}
-					fallback={
-						<Tooltip content="Settings" position="top">
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									toggleSection("settings");
-								}}
-								class="border border-transparent hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded"
-								aria-label="Open settings menu"
-							>
-								<span class="icon-[mdi--cog]" />
-							</button>
-						</Tooltip>
-					}
+				{/* Mobile Right-Side FIXED Vertical Rail: ALL controls, zero scrollbars */}
+				<div
+					data-live-mobile-right-rail="true"
+					class="fixed right-2 top-1/2 z-[12] flex -translate-y-1/2 flex-col items-center gap-1 overflow-visible rounded-2xl border border-white/15 bg-black/75 p-1 text-lg leading-none pointer-events-auto backdrop-blur-md"
 				>
-					<div
-						class="flex flex-wrap justify-end min-w-0 gap-4 items-end"
-						style={{
-							animation:
-								mobile() && expandedSection() === "settings"
-									? "slideInFromRight 0.3s ease-out"
-									: "none",
+					<Microphone
+						local={props.local}
+						compact
+						lockedByHost={() => {
+							const p = props.policy?.();
+							return Boolean(p && p.audioMode === "hard_mute" && !p.canUnmute);
 						}}
+					/>
+					{speakButton()}
+					<Camera local={props.local} room={props.room} compact />
+					<Screen local={props.local} room={props.room} />
+					<div class="my-0.5 h-px w-5 bg-white/15" />
+					<RecordAndDecodeButton
+						name={props.name}
+						mode={props.mode ?? "team"}
+						room={props.room}
+						canvas={props.canvas}
+						compact
+					/>
+					<FitAllButton space={props.room.space} />
+					<Volume compact />
+					<Advanced />
+					<Fullscreen canvas={props.canvas} />
+					<a
+						href="/"
+						aria-label="Leave meeting"
+						title="Leave meeting"
+						class="flex items-center justify-center rounded p-1.5 text-red-400 hover:bg-red-500/20 transition-all cursor-pointer"
 					>
-						<RecordAndDecodeButton name={props.name} mode={props.mode ?? "team"} room={props.room} canvas={props.canvas} />
-						<Volume />
-						<Advanced />
-						<Fullscreen canvas={props.canvas} />
+						<span class="icon-[mdi--exit-run]" />
+					</a>
+				</div>
+
+				{/* Mobile Bottom: ONLY chat input */}
+				<div
+					data-live-mobile-bottom-chat="true"
+					class="fixed inset-x-3 bottom-3 z-[10] flex justify-center pointer-events-none leading-none"
+				>
+					<div class="w-full max-w-[320px] pointer-events-auto rounded-xl border border-white/15 bg-black/65 px-2 backdrop-blur-md">
+						<Chat broadcast={props.local.camera} room={props.room} />
 					</div>
-					<Show when={mobile() && expandedSection() === "settings"}>
-						<Tooltip content="Close" position="top">
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									collapseAll();
-								}}
-								class="border border-transparent hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded text-red-500"
-								aria-label="Collapse settings menu"
-							>
-								<span class="icon-[mdi--close]" />
-							</button>
-						</Tooltip>
-					</Show>
-				</Show>
-			</div>
+				</div>
+			</Show>
 		</>
 	);
 }
@@ -298,6 +203,7 @@ function CaptureStatus(props: {
 	unavailable: boolean;
 	error: Error | undefined;
 	retry: () => void;
+	symbolOnly?: boolean;
 }): JSX.Element {
 	const status = createUniqueId();
 	return (
@@ -316,12 +222,16 @@ function CaptureStatus(props: {
 					<button
 						type="button"
 						onClick={props.retry}
-						title={`${props.kind} could not start. ${error().message}`}
-						class="self-center text-xs text-red-300 underline cursor-pointer"
+						title={`${props.kind} issue: ${error().message} — tap to retry`}
+						class={
+							props.symbolOnly
+								? "absolute -top-1 -left-1 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] text-white shadow cursor-pointer"
+								: "self-center flex h-6 w-6 items-center justify-center rounded-full bg-red-500/20 text-red-300 hover:bg-red-500/35 cursor-pointer"
+						}
 						aria-label={`Retry ${props.kind.toLowerCase()}`}
 						aria-describedby={status}
 					>
-						Retry
+						<span class="icon-[mdi--refresh]" />
 					</button>
 				)}
 			</Show>
@@ -330,7 +240,7 @@ function CaptureStatus(props: {
 }
 
 // The microphone toggle and device picker, which retries a failed capture.
-export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolean> }): JSX.Element {
+export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolean>; compact?: boolean }): JSX.Element {
 	const failed = new Computed((effect) => Capture.failure(effect.get(props.local.microphone.out.state)));
 	onCleanup(() => failed.close());
 	const retry = new Capture.Retry({
@@ -347,6 +257,10 @@ export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolea
 	const toggle = () => {
 		if (locked()) {
 			props.local.core.microphone.enabled.set(false);
+			return;
+		}
+		if (state() === "failed") {
+			retry.start();
 			return;
 		}
 		props.local.core.microphone.enabled.update((prev: boolean) => !prev);
@@ -419,6 +333,7 @@ export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolea
 				unavailable={state() === "unavailable"}
 				error={state() === "failed" ? error() : undefined}
 				retry={() => retry.start()}
+				symbolOnly={props.compact}
 			/>
 			<Tooltip
 				content={
@@ -463,7 +378,7 @@ export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolea
 					/>
 				</button>
 			</Tooltip>
-			<Show when={enabled()}>
+			<Show when={enabled() && !props.compact}>
 				<Tooltip
 					content={deviceChangeMessage() || "Microphone settings"}
 					position="top"
@@ -581,7 +496,7 @@ export function Microphone(props: { local: Local; lockedByHost?: Accessor<boolea
 }
 
 // The camera toggle and device picker, which retries a failed capture.
-export function Camera(props: { local: Local; room?: Room }): JSX.Element {
+export function Camera(props: { local: Local; room?: Room; compact?: boolean }): JSX.Element {
 	const failed = new Computed((effect) => Capture.failure(effect.get(props.local.webcam.out.state)));
 	onCleanup(() => failed.close());
 	const retry = new Capture.Retry({
@@ -591,6 +506,10 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 	});
 	onCleanup(() => retry.close());
 	const toggle = () => {
+		if (state() === "failed") {
+			retry.start();
+			return;
+		}
 		props.local.core.camera.enabled.update((prev: boolean) => !prev);
 	};
 	const media = solid(props.local.webcam.out.source);
@@ -653,10 +572,20 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 	};
 
 	return (
-		<div class="flex items-start pointer-events-auto relative">
+		<div
+			class={
+				props.compact
+					? "flex flex-col items-center gap-1 pointer-events-auto relative"
+					: "flex items-start pointer-events-auto relative"
+			}
+		>
 			<Show when={noCamera()}>
-				<div class="absolute bottom-full mb-2 left-0 w-56 rounded border border-white/30 bg-black/90 p-2 text-sm leading-snug text-white shadow-lg">
-					No camera found. Connect a webcam to turn on video.
+				<div
+					title="No camera found"
+					class="absolute -top-1 -left-1 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] text-black shadow"
+					aria-label="No camera found"
+				>
+					<span class="icon-[mdi--alert]" />
 				</div>
 			</Show>
 			<CaptureStatus
@@ -665,6 +594,7 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 				unavailable={state() === "unavailable"}
 				error={state() === "failed" ? error() : undefined}
 				retry={() => retry.start()}
+				symbolOnly={props.compact}
 			/>
 			<Tooltip
 				content={noCamera() ? "No camera found" : enabled() ? "Disable camera" : "Enable camera"}
@@ -697,8 +627,8 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 					/>
 				</button>
 			</Tooltip>
-			{/* Shown while off too, so a camera can be picked before capture starts. */}
-			<Show when={(available()?.length ?? 0) > 1}>
+			{/* Shown while off too, so a camera can be picked before capture starts. On mobile compact rail, one tap flips cameras. */}
+			<Show when={(available()?.length ?? 0) > 1 && !props.compact}>
 				<Tooltip
 					content={deviceChangeMessage() || "Camera settings"}
 					position="top"
@@ -719,19 +649,67 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 					</button>
 				</Tooltip>
 			</Show>
+			{/* On mobile compact rail, tapping camera-flip opens the Camera Options popup so the user can check & choose any camera. */}
+			<Show when={props.compact}>
+				<button
+					ref={buttonRef}
+					type="button"
+					onClick={() => setShowMenu((prev) => !prev)}
+					aria-label="Camera options"
+					title="Camera options (Front / Rear / Select camera)"
+					aria-expanded={showMenu()}
+					class="border transition-all cursor-pointer p-1.5 backdrop-blur-sm rounded"
+					classList={{
+						"border-sky-400/70 bg-sky-500/20 text-sky-200": showMenu(),
+						"border-transparent bg-transparent text-white/85 hover:bg-gray-700": !showMenu(),
+					}}
+				>
+					<span class="icon-[mdi--camera-flip]" />
+				</button>
+			</Show>
 			<Show when={showMenu()}>
 				<div
 					ref={menuRef}
-					class="absolute bottom-full mb-2 left-0 min-w-80 max-w-[calc(100vw-2rem)] bg-black/90 backdrop-blur-xl rounded-xl border border-white/20 shadow-2xl p-5 z-50"
+					data-live-camera-popup="true"
+					class={
+						props.compact
+							? "fixed right-16 top-1/2 -translate-y-1/2 w-64 max-w-[calc(100vw-5rem)] bg-black/92 backdrop-blur-xl rounded-2xl border border-white/20 shadow-2xl p-4 z-[999]"
+							: "absolute bottom-full mb-2 left-0 min-w-80 max-w-[calc(100vw-2rem)] bg-black/90 backdrop-blur-xl rounded-xl border border-white/20 shadow-2xl p-5 z-50"
+					}
 				>
-					{/* Title */}
-					<h3 class="text-white font-semibold mb-1 text-2xl underline decoration-link-hue underline-offset-2">
-						Camera Settings
-					</h3>
+					<div class="flex items-center justify-between mb-2.5">
+						<h3 class="text-white font-semibold text-base">Camera Options</h3>
+						<button
+							type="button"
+							onClick={() => setShowMenu(false)}
+							aria-label="Close camera options"
+							class="p-1 text-white/60 hover:text-white rounded cursor-pointer"
+						>
+							<span class="icon-[mdi--close] text-base" />
+						</button>
+					</div>
+
+					<Show when={(available()?.length ?? 0) > 1}>
+						<button
+							type="button"
+							onClick={() => {
+								const devs = available() ?? [];
+								if (devs.length < 2) return;
+								const curId = Settings.camera.device.peek();
+								const idx = devs.findIndex((d) => d.deviceId === curId || active(d.deviceId));
+								const next = devs[(idx + 1 + devs.length) % devs.length];
+								if (next) selectDevice(next.deviceId);
+							}}
+							class="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20 transition cursor-pointer"
+						>
+							<span class="icon-[mdi--camera-flip] text-base" />
+							<span>Switch Camera</span>
+						</button>
+					</Show>
 
 					{/* Device selection */}
-					<div class="flex flex-wrap gap-4">
-						<div class="flex flex-col gap-1 w-full">
+					<div class="flex flex-wrap gap-3">
+						<div class="flex flex-col gap-1 w-full max-h-56 overflow-y-auto">
 							<Switch>
 								<Match when={available() === undefined}>
 									<button
@@ -740,11 +718,11 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 										class="flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-md bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
 									>
 										<span class="icon-[mdi--shield-check] text-base" />
-										<span>Grant Camera Permission</span>
+										<span>Allow Camera</span>
 									</button>
 								</Match>
 								<Match when={available()?.length === 0}>
-									<div class="text-sm text-white/40 px-3 py-2">No devices found</div>
+									<div class="text-sm text-white/40 px-3 py-2">No cameras found</div>
 								</Match>
 								<Match when={available()}>
 									{(devices) => (
@@ -752,14 +730,17 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 											{devices().map((dev: MediaDeviceInfo) => (
 												<button
 													type="button"
-													onClick={() => selectDevice(dev.deviceId)}
-													class="flex items-center gap-2 text-left text-sm px-3 py-2.5 rounded-md hover:bg-white/10 transition-colors cursor-pointer"
+													onClick={() => {
+														selectDevice(dev.deviceId);
+														if (props.compact) setShowMenu(false);
+													}}
+													class="flex items-center gap-2 text-left text-xs sm:text-sm px-3 py-2 rounded-md hover:bg-white/10 transition-colors cursor-pointer"
 													classList={{
-														"bg-white/5": active(dev.deviceId),
+														"bg-white/10": active(dev.deviceId),
 													}}
 												>
 													<span
-														class="text-base"
+														class="text-base shrink-0"
 														classList={{
 															"icon-[mdi--check]": active(dev.deviceId),
 															"icon-[mdi--loading] animate-spin":
@@ -774,7 +755,7 @@ export function Camera(props: { local: Local; room?: Room }): JSX.Element {
 																	: "transparent",
 														}}
 													/>
-													<span>{dev.label || `Camera ${dev.deviceId.slice(0, 8)}`}</span>
+													<span class="truncate">{dev.label || `Camera ${dev.deviceId.slice(0, 8)}`}</span>
 												</button>
 											))}
 										</>
@@ -932,7 +913,7 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	};
 
 	return (
-		<div class="flex items-center gap-2 flex-1 min-w-48 relative">
+		<div class="flex items-center gap-2 flex-1 min-w-0 sm:min-w-48 relative">
 			<form id="chat" onSubmit={submit} class="flex-1">
 				<input
 					type="text"
@@ -950,16 +931,77 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	);
 }
 
-function Volume(): JSX.Element {
+function Volume(props: { compact?: boolean } = {}): JSX.Element {
 	const [showSlider, setShowSlider] = createSignal(false);
+	let buttonEl: HTMLButtonElement | undefined;
+	let popoverEl: HTMLDivElement | undefined;
+
+	onClickOutside(
+		() => [buttonEl, popoverEl],
+		() => {
+			if (props.compact) setShowSlider(false);
+		},
+	);
 
 	const toggle = () => {
+		if (props.compact) {
+			setShowSlider((prev) => !prev);
+			return;
+		}
 		Settings.audio.enabled.update((prev) => !prev);
 	};
 
 	const enabled = solid(Settings.audio.enabled);
 	const volume = solid(Settings.audio.volume);
 	const opacity = Opacity(() => showSlider());
+
+	if (props.compact) {
+		return (
+			<div class="relative pointer-events-auto">
+				<button
+					ref={buttonEl}
+					type="button"
+					onClick={toggle}
+					aria-label={enabled() ? "Audio volume" : "Unmute audio"}
+					title={enabled() ? "Audio volume" : "Audio muted"}
+					class="hover:bg-gray-700 transition-all cursor-pointer p-1.5 backdrop-blur-sm bg-transparent rounded"
+					classList={{ "text-red-500": !enabled() }}
+				>
+					<span class={!enabled() ? "icon-[mdi--volume-mute]" : "icon-[mdi--volume-high]"} />
+				</button>
+				<Show when={showSlider()}>
+					<div
+						ref={popoverEl}
+						class="fixed right-16 top-1/2 -translate-y-1/2 z-[999] flex items-center gap-2 rounded-xl border border-white/20 bg-black/90 px-3 py-2 backdrop-blur-xl shadow-2xl"
+					>
+						<button
+							type="button"
+							onClick={() => Settings.audio.enabled.update((prev) => !prev)}
+							aria-label={enabled() ? "Mute" : "Unmute"}
+							class="p-1 text-white hover:text-sky-300 cursor-pointer"
+							classList={{ "text-red-400": !enabled() }}
+						>
+							<span class={!enabled() ? "icon-[mdi--volume-mute]" : "icon-[mdi--volume-high]"} />
+						</button>
+						<input
+							type="range"
+							min={Speaker.VOLUME_RANGE.min}
+							step={Speaker.VOLUME_RANGE.step}
+							max={Speaker.VOLUME_RANGE.max}
+							value={enabled() ? volume() : 0}
+							onInput={(e) => {
+								const next = Number(e.currentTarget.value);
+								if (next > 0 && !enabled()) Settings.audio.enabled.set(true);
+								Settings.audio.setVolume(next);
+							}}
+							aria-label="Output Volume"
+							class="w-28 cursor-pointer accent-sky-400"
+						/>
+					</div>
+				</Show>
+			</div>
+		);
+	}
 
 	return (
 		<Tooltip content={enabled() ? "Disable audio" : "Enable audio"} position="top">
@@ -1090,13 +1132,92 @@ function Advanced(): JSX.Element {
 			</Tooltip>
 
 			<Show when={showSettings()}>
-				<div ref={setModal} class="fixed z-[999] right-4 bottom-16 pointer-events-auto">
+				<div
+					ref={setModal}
+					class="fixed z-[999] right-16 sm:right-4 bottom-16 max-w-[calc(100vw-5rem)] pointer-events-auto"
+				>
 					<div class="bg-black/90 backdrop-blur-xl rounded-xl border border-white/20 shadow-2xl p-5">
 						<Modal />
 					</div>
 				</div>
 			</Show>
 		</>
+	);
+}
+
+/** Fit-All vs Scroll grid layout toggle button (works identically on mobile & desktop web). */
+function FitAllButton(props: { space: Space }): JSX.Element {
+	const fitAll = solid(props.space.fitAll);
+
+	return (
+		<Tooltip
+			content={fitAll() ? "Fit all on screen (ON) — click to switch to scroll view" : "Fit all users on one screen (no scroll)"}
+			position="top"
+		>
+			<button
+				type="button"
+				data-live-fit-toggle="true"
+				aria-pressed={fitAll()}
+				onClick={() => props.space.toggleFitAll()}
+				aria-label={fitAll() ? "Switch to scroll layout" : "Fit all users on screen"}
+				class="flex items-center justify-center border transition-all cursor-pointer p-2 pointer-events-auto backdrop-blur-sm rounded"
+				classList={{
+					"border-sky-400/70 bg-sky-500/25 text-sky-200 hover:bg-sky-500/35": fitAll(),
+					"border-transparent bg-transparent text-white/85 hover:bg-gray-700": !fitAll(),
+				}}
+			>
+				<svg
+					viewBox="0 0 16 16"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					class="h-5 w-5"
+					aria-hidden="true"
+				>
+					<rect x="2" y="2" width="5" height="5" rx="1" />
+					<rect x="9" y="2" width="5" height="5" rx="1" />
+					<rect x="2" y="9" width="5" height="5" rx="1" />
+					<rect x="9" y="9" width="5" height="5" rx="1" />
+				</svg>
+			</button>
+		</Tooltip>
+	);
+}
+
+/** Subtle vertical scrollbar indicator shown in Scroll mode when participants overflow the screen. */
+function ScrollTrack(props: { space: Space; mobile: Accessor<boolean> }): JSX.Element {
+	const fitAll = solid(props.space.fitAll);
+	const scrollY = solid(props.space.scrollY);
+	const maxScrollY = solid(props.space.maxScrollY);
+
+	const visible = () => !fitAll() && maxScrollY() > 0;
+	const thumbStyle = () => {
+		const max = Math.max(1, maxScrollY());
+		const ratio = Math.min(1, Math.max(0, scrollY() / max));
+		const viewH = Math.max(200, window.innerHeight);
+		const thumbPct = Math.max(14, Math.min(70, (viewH / (viewH + max)) * 100));
+		const topPct = ratio * (100 - thumbPct);
+		return {
+			height: `${thumbPct}%`,
+			top: `${topPct}%`,
+		};
+	};
+
+	return (
+		<Show when={visible()}>
+			<div
+				aria-hidden="true"
+				class="pointer-events-none fixed top-6 bottom-20 z-[11] w-1 rounded-full bg-white/10"
+				classList={{
+					"right-[58px]": props.mobile(),
+					"right-2": !props.mobile(),
+				}}
+			>
+				<div class="absolute inset-x-0 rounded-full bg-white/40 transition-all duration-75" style={thumbStyle()} />
+			</div>
+		</Show>
 	);
 }
 
@@ -1203,6 +1324,7 @@ function RecordAndDecodeButton(props: {
 	mode: LiveMode;
 	room: Room;
 	canvas: Canvas;
+	compact?: boolean;
 }): JSX.Element {
 	const [recState, setRecState] = createSignal<RecorderState>("idle");
 	const [elapsedMs, setElapsedMs] = createSignal(0);
@@ -1302,7 +1424,9 @@ function RecordAndDecodeButton(props: {
 							: "icon-[mdi--record-circle-outline] text-red-400 text-lg"
 					}
 				/>
-				<span>{active() ? `REC ${formatRecordingDuration(elapsedMs())}` : decodeStatus() ? "Decoding…" : "Rec"}</span>
+				<Show when={!props.compact}>
+					<span>{active() ? `REC ${formatRecordingDuration(elapsedMs())}` : decodeStatus() ? "Decoding…" : "Rec"}</span>
+				</Show>
 			</button>
 		</Tooltip>
 	);

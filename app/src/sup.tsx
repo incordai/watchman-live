@@ -265,7 +265,7 @@ function App(props: {
 			</Show>
 			<Show when={policyNotice()}>
 				{(msg) => (
-					<div class="fixed top-20 left-1/2 -translate-x-1/2 z-40 rounded-xl border border-white/15 bg-black/80 px-4 py-2 text-sm text-white backdrop-blur-md shadow-xl">
+					<div class="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-5rem)] rounded-xl border border-white/15 bg-black/80 px-4 py-2 text-center text-sm text-white backdrop-blur-md shadow-xl">
 						{msg()}
 					</div>
 				)}
